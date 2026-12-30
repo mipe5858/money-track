@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Money Track">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="theme-color" id="themeColor" content="#e8f0fb">
+  <title>Money Track — Catatan Pemasukan &amp; Pengeluaran</title>
+  <script>
+    (function () {
+      var root = document.documentElement;
+      root.classList.add('js');
+      var appearance = { mode: 'auto', transparency: 55 };
+      try {
+        var saved = JSON.parse(localStorage.getItem('money-track-appearance-v1') || 'null');
+        if (saved) {
+          if (saved.mode === 'light' || saved.mode === 'dark' || saved.mode === 'auto') appearance.mode = saved.mode;
+          var value = Number(saved.transparency);
+          if (Number.isFinite(value)) appearance.transparency = Math.max(0, Math.min(100, value));
+        }
+      } catch (error) {}
+      var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      root.dataset.theme = appearance.mode === 'auto' ? (prefersDark ? 'dark' : 'light') : appearance.mode;
+      root.style.setProperty('--transparency', String(appearance.transparency / 100));
+    })();
+  </script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="ambient" aria-hidden="true">
+    <span class="orb orb-1"></span>
+    <span class="orb orb-2"></span>
+    <span class="orb orb-3"></span>
+  </div>
+  <div class="noise" aria-hidden="true"></div>
+
+  <section id="lockScreen" class="lock-screen" aria-labelledby="lockTitle">
+    <form id="unlockForm" class="lock-card glass" novalidate>
+      <div class="lock-brand">
+        <span class="brand-mark" aria-hidden="true">
+          <span class="brand-coin coin-back"></span>
+          <span class="brand-coin coin-front"><span>Rp</span></span>
+        </span>
+        <div class="lock-brand-copy">
+          <p class="eyebrow">Money Track</p>
+          <h1 id="lockTitle">Buka Catatan Keuangan</h1>
+        </div>
+      </div>
+      <p class="lock-hint">Masukkan kata sandi untuk membuka data di perangkat ini.</p>
+      <div class="field">
+        <label class="field-label" for="passphraseInput">Kata sandi</label>
+        <div class="password-wrap">
+          <input id="passphraseInput" name="passphrase" type="password" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Masukkan kata sandi" required>
+          <button type="button" id="togglePassphrase" class="icon-btn password-toggle" aria-label="Tampilkan kata sandi" aria-pressed="false" title="Tampilkan kata sandi">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M2.8 12s3.3-5.4 9.2-5.4S21.2 12 21.2 12s-3.3 5.4-9.2 5.4S2.8 12 2.8 12Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+              <circle cx="12" cy="12" r="2.6" stroke="currentColor" stroke-width="1.7"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <p id="lockError" class="form-error" role="alert" hidden></p>
+      <button type="submit" id="unlockButton" class="btn primary lock-submit">Buka</button>
+      <p class="lock-foot">Data transaksi di situs ini terenkripsi dan hanya terbuka dengan kata sandi.</p>
+    </form>
+  </section>
+
+  <header class="app-header" id="appHeader" hidden>
+    <div class="header-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <span class="brand-coin coin-back"></span>
+          <span class="brand-coin coin-front"><span>Rp</span></span>
+        </span>
+        <div class="brand-copy">
+          <p class="eyebrow">Money Track</p>
+          <h1>Catatan Keuangan</h1>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button type="button" id="lockButton" class="header-btn glass" aria-label="Kunci aplikasi" title="Kunci aplikasi">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <rect x="5" y="10" width="14" height="10" rx="3" stroke="currentColor" stroke-width="1.8"/>
+            <path d="M8 10V7a4 4 0 0 1 8 0v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            <circle cx="12" cy="15" r="1.2" fill="currentColor"/>
+          </svg>
+        </button>
+        <button type="button" id="themeToggle" class="header-btn glass" aria-label="Ganti ke mode gelap" title="Ganti mode terang/gelap">
+          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M20.4 14.2A8.5 8.5 0 0 1 9.8 3.6 8.5 8.5 0 1 0 20.4 14.2Z" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.8"/>
+            <path d="M12 2.5v2.2M12 19.3v2.2M4.3 4.3l1.6 1.6M18.1 18.1l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.3 19.7l1.6-1.6M18.1 5.9l1.6-1.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+        </button>
+        <button type="button" id="appearanceButton" class="header-btn glass" aria-label="Atur tampilan" aria-expanded="false" aria-controls="appearancePanel" title="Atur tampilan">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M4 7h9M17 7h3M4 17h3M11 17h9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            <circle cx="15" cy="7" r="2.2" stroke="currentColor" stroke-width="1.8"/>
+            <circle cx="9" cy="17" r="2.2" stroke="currentColor" stroke-width="1.8"/>
+          </svg>
+        </button>
+      </div>
+
+      <div id="appearancePanel" class="appearance-panel glass" hidden>
+        <div class="appearance-head">
+          <h2>Tampilan</h2>
+          <button type="button" id="closeAppearance" class="icon-btn" aria-label="Tutup pengaturan tampilan">×</button>
+        </div>
+
+        <div class="appearance-field">
+          <span class="field-label">Mode warna</span>
+          <div class="segmented mode-segment" role="group" aria-label="Mode warna">
+            <button type="button" class="mode-btn" data-theme-mode="light" aria-pressed="false">Terang</button>
+            <button type="button" class="mode-btn" data-theme-mode="dark" aria-pressed="false">Gelap</button>
+            <button type="button" class="mode-btn" data-theme-mode="auto" aria-pressed="true">Otomatis</button>
+          </div>
+        </div>
+
+        <div class="appearance-field">
+          <div class="transparency-head">
+            <label class="field-label" for="transparencyRange">Transparansi kaca</label>
+            <output id="transparencyValue" for="transparencyRange">55%</output>
+          </div>
+          <input id="transparencyRange" class="range" type="range" min="0" max="100" step="1" value="55">
+          <div class="range-scale">
+            <span>Pekat</span>
+            <span>Bening</span>
+          </div>
+        </div>
+
+        <p class="appearance-hint">Geser untuk mengatur seberapa tembus pandang kartu kaca.</p>
+      </div>
+    </div>
+    <span class="scroll-progress" id="scrollProgress" aria-hidden="true"></span>
+  </header>
+
+  <main class="app-main" id="appMain" hidden>
+    <section class="hero reveal" aria-label="Ringkasan" style="--reveal-delay: 40ms">
+      <div class="balance-card glass tilt" data-tilt data-tilt-strength="4.5">
+        <div class="balance-main">
+          <div class="balance-head">
+            <span class="summary-label"><span class="live-dot" aria-hidden="true"></span>Saving</span>
+            <span id="periodLabel" class="period-label"></span>
+          </div>
+          <strong id="savingTotal" class="balance-amount">Rp 0</strong>
+          <p id="savingNote" class="saving-note">Pemasukan − Pengeluaran</p>
+        </div>
+        <div class="summary-row">
+          <div>
+            <span class="summary-label">Pemasukan</span>
+            <strong id="incomeTotal" class="income-amount">Rp 0</strong>
+          </div>
+          <div>
+            <span class="summary-label">Pengeluaran</span>
+            <strong id="expenseTotal" class="expense-amount">Rp 0</strong>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="ticker glass reveal" aria-label="Ringkasan cepat" style="--reveal-delay: 110ms">
+      <div class="ticker-track" id="tickerTrack"></div>
+    </section>
+
+    <div class="dashboard-grid">
+      <section class="panel filter-panel glass reveal tilt" aria-labelledby="filterTitle" data-tilt data-tilt-strength="2.2" style="--reveal-delay: 160ms">
+        <div class="panel-head">
+          <h2 id="filterTitle">Filter</h2>
+          <button type="button" id="resetFilters" class="text-btn" hidden>Reset</button>
+        </div>
+
+        <div class="filter-dates">
+          <label class="date-field">
+            <span class="field-label">Dari tanggal</span>
+            <input id="fromDate" type="date" aria-label="Dari tanggal">
+          </label>
+          <label class="date-field">
+            <span class="field-label">Sampai tanggal</span>
+            <input id="toDate" type="date" aria-label="Sampai tanggal">
+          </label>
+        </div>
+
+        <div class="preset-row" role="group" aria-label="Pilihan cepat tanggal">
+          <button type="button" class="chip-btn" data-preset="today">Hari ini</button>
+          <button type="button" class="chip-btn" data-preset="7d">7 hari</button>
+          <button type="button" class="chip-btn" data-preset="30d">30 hari</button>
+          <button type="button" class="chip-btn" data-preset="month">Bulan ini</button>
+          <button type="button" class="chip-btn" data-preset="all">Semua</button>
+        </div>
+
+        <div class="search-wrap">
+          <svg class="search-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.8"/>
+            <path d="m16 16 4.2 4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+          <input id="searchInput" type="search" placeholder="Cari kategori, toko, detail, sumber..." aria-label="Cari dari semua data" autocomplete="off">
+        </div>
+
+        <div class="filter-dropdowns">
+          <div class="multi" id="categoryMulti">
+            <button type="button" class="multi-toggle" aria-expanded="false" aria-haspopup="true">
+              <span class="multi-label">Kategori</span>
+              <span class="multi-count" hidden></span>
+              <span class="multi-chevron" aria-hidden="true">▾</span>
+            </button>
+            <div class="multi-menu glass" hidden></div>
+          </div>
+          <div class="multi" id="sourceMulti">
+            <button type="button" class="multi-toggle" aria-expanded="false" aria-haspopup="true">
+              <span class="multi-label">Sumber Dana</span>
+              <span class="multi-count" hidden></span>
+              <span class="multi-chevron" aria-hidden="true">▾</span>
+            </button>
+            <div class="multi-menu glass" hidden></div>
+          </div>
+        </div>
+
+        <div id="activeFilters" class="active-filters" hidden></div>
+      </section>
+
+      <section class="panel breakdown-panel glass reveal tilt" aria-labelledby="breakdownTitle" data-tilt data-tilt-strength="2.2" style="--reveal-delay: 220ms">
+        <div class="panel-head">
+          <div>
+            <h2 id="breakdownTitle">Rincian Kategori</h2>
+            <p class="panel-hint">Ketuk untuk memfilter</p>
+          </div>
+          <div class="segmented" role="tablist" aria-label="Jenis rincian">
+            <button type="button" role="tab" id="tabExpense" aria-selected="true">Pengeluaran</button>
+            <button type="button" role="tab" id="tabIncome" aria-selected="false">Pemasukan</button>
+          </div>
+        </div>
+        <div id="breakdownList" class="breakdown-list"></div>
+      </section>
+
+      <section class="panel source-panel glass reveal tilt" aria-labelledby="sourceTitle" data-tilt data-tilt-strength="2.2" style="--reveal-delay: 280ms">
+        <div class="panel-head">
+          <div>
+            <h2 id="sourceTitle">Sumber Dana</h2>
+            <p class="panel-hint">Ketuk untuk memfilter</p>
+          </div>
+        </div>
+        <div id="sourceList" class="breakdown-list"></div>
+      </section>
+
+      <section class="panel transactions-panel glass reveal tilt" aria-labelledby="transactionsTitle" data-tilt data-tilt-strength="1.8" style="--reveal-delay: 340ms">
+        <div class="panel-head">
+          <h2 id="transactionsTitle">Transaksi</h2>
+          <span id="transactionCount" class="count"></span>
+        </div>
+        <div id="transactionList" class="transaction-list"></div>
+      </section>
+    </div>
+  </main>
+
+  <button id="addButton" class="fab" type="button" aria-label="Tambah transaksi" hidden>+</button>
+
+  <dialog id="transactionDialog" class="sheet glass" aria-labelledby="dialogTitle" hidden>
+    <form id="transactionForm" novalidate>
+      <div class="sheet-head">
+        <h2 id="dialogTitle">Tambah Transaksi</h2>
+        <button type="button" id="closeDialog" class="icon-btn" aria-label="Tutup">×</button>
+      </div>
+
+      <div class="field">
+        <span class="field-label">Jenis</span>
+        <div class="segmented full" role="group" aria-label="Jenis transaksi">
+          <button type="button" id="typeExpense" class="type-btn" data-type="expense" aria-pressed="true">Pengeluaran</button>
+          <button type="button" id="typeIncome" class="type-btn" data-type="income" aria-pressed="false">Pemasukan</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label class="field-label" for="amountInput">Jumlah (Rp)</label>
+        <input id="amountInput" name="amount" type="text" inputmode="numeric" autocomplete="off" placeholder="0" required>
+      </div>
+
+      <div class="field">
+        <label class="field-label" for="categorySelect">Kategori</label>
+        <select id="categorySelect" name="category" required></select>
+      </div>
+
+      <div class="field">
+        <label class="field-label" for="nameSelect">Nama <span class="required" aria-hidden="true">*</span></label>
+        <select id="nameSelect" name="name" required>
+          <option value="">Pilih nama</option>
+          <option value="Mikel">Mikel</option>
+          <option value="Lita">Lita</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label class="field-label" for="sourceSelect">Source Expenses <span class="required" aria-hidden="true">*</span></label>
+        <select id="sourceSelect" name="source" required>
+          <option value="">Pilih sumber</option>
+          <option value="BCA">BCA</option>
+          <option value="Sinarmas">Sinarmas</option>
+          <option value="Permata">Permata</option>
+          <option value="Jenius">Jenius</option>
+          <option value="Blu BCA">Blu BCA</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label class="field-label" for="dateInput">Tanggal</label>
+        <input id="dateInput" name="date" type="date" required>
+      </div>
+
+      <div class="field">
+        <label class="field-label" for="noteInput">Catatan <span class="optional">(opsional)</span></label>
+        <input id="noteInput" name="note" type="text" maxlength="160" autocomplete="off" placeholder="Contoh: makan siang">
+      </div>
+
+      <p id="formError" class="form-error" role="alert" hidden></p>
+
+      <div class="sheet-actions">
+        <button type="button" id="deleteButton" class="btn danger" hidden>Hapus</button>
+        <button type="submit" id="saveButton" class="btn primary">Simpan</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="script.js" type="module"></script>
+</body>
+</html>

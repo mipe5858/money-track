@@ -1,0 +1,1346 @@
+import { seedVault } from './data.js';
+
+const STORAGE_KEY = 'money-track-transactions-v2';
+const LEGACY_STORAGE_KEY = 'money-track-transactions-v1';
+const APPEARANCE_KEY = 'money-track-appearance-v1';
+
+const CATEGORIES = {
+  expense: [
+    { id: 'makan', name: 'Makan', icon: '🍽️' },
+    { id: 'minum', name: 'Minum', icon: '🥤' },
+    { id: 'transportasi', name: 'Transportasi', icon: '🚌' },
+    { id: 'tagihan', name: 'Tagihan & Utilitas', icon: '💡' },
+    { id: 'kesehatan', name: 'Kesehatan', icon: '🩺' },
+    { id: 'hiburan', name: 'Hiburan', icon: '🎬' },
+    { id: 'belanja-pribadi', name: 'Belanja Pribadi', icon: '🛍️' },
+  ],
+  income: [
+    { id: 'salary', name: 'Gaji', icon: '💼' },
+    { id: 'business', name: 'Usaha', icon: '🏪' },
+    { id: 'freelance', name: 'Freelance', icon: '🛠️' },
+    { id: 'investment', name: 'Investasi', icon: '📈' },
+    { id: 'gift', name: 'Hadiah / Pemberian', icon: '🎁' },
+    { id: 'other-income', name: 'Lainnya', icon: '📦' },
+  ],
+};
+
+const SOURCE_OPTIONS = ['BCA', 'Sinarmas', 'Permata', 'Jenius', 'Blu BCA'];
+
+const SOURCE_ICONS = {
+  BCA: '🏦',
+  Jenius: '💳',
+  Permata: '💎',
+  Sinarmas: '📲',
+  'Blu BCA': '🔷',
+};
+
+const rupiah = new Intl.NumberFormat('id-ID', {
+  style: 'currency',
+  currency: 'IDR',
+  maximumFractionDigits: 0,
+});
+const dateFormatter = new Intl.DateTimeFormat('id-ID', {
+  weekday: 'long',
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+});
+const shortDateFormatter = new Intl.DateTimeFormat('id-ID', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+});
+
+const els = {
+  fromDate: document.getElementById('fromDate'),
+  toDate: document.getElementById('toDate'),
+  searchInput: document.getElementById('searchInput'),
+  resetFilters: document.getElementById('resetFilters'),
+  presetButtons: [...document.querySelectorAll('[data-preset]')],
+  categoryMulti: document.getElementById('categoryMulti'),
+  categoryMenu: document.querySelector('#categoryMulti .multi-menu'),
+  sourceMulti: document.getElementById('sourceMulti'),
+  sourceMenu: document.querySelector('#sourceMulti .multi-menu'),
+  activeFilters: document.getElementById('activeFilters'),
+  periodLabel: document.getElementById('periodLabel'),
+  savingTotal: document.getElementById('savingTotal'),
+  savingNote: document.getElementById('savingNote'),
+  incomeTotal: document.getElementById('incomeTotal'),
+  expenseTotal: document.getElementById('expenseTotal'),
+  tabExpense: document.getElementById('tabExpense'),
+  tabIncome: document.getElementById('tabIncome'),
+  breakdownList: document.getElementById('breakdownList'),
+  sourceList: document.getElementById('sourceList'),
+  transactionList: document.getElementById('transactionList'),
+  transactionCount: document.getElementById('transactionCount'),
+  addButton: document.getElementById('addButton'),
+  dialog: document.getElementById('transactionDialog'),
+  form: document.getElementById('transactionForm'),
+  dialogTitle: document.getElementById('dialogTitle'),
+  closeDialog: document.getElementById('closeDialog'),
+  typeExpense: document.getElementById('typeExpense'),
+  typeIncome: document.getElementById('typeIncome'),
+  amountInput: document.getElementById('amountInput'),
+  categorySelect: document.getElementById('categorySelect'),
+  nameSelect: document.getElementById('nameSelect'),
+  sourceSelect: document.getElementById('sourceSelect'),
+  dateInput: document.getElementById('dateInput'),
+  noteInput: document.getElementById('noteInput'),
+  formError: document.getElementById('formError'),
+  deleteButton: document.getElementById('deleteButton'),
+  header: document.getElementById('appHeader'),
+  main: document.getElementById('appMain'),
+  scrollProgress: document.getElementById('scrollProgress'),
+  lockScreen: document.getElementById('lockScreen'),
+  unlockForm: document.getElementById('unlockForm'),
+  passphraseInput: document.getElementById('passphraseInput'),
+  togglePassphrase: document.getElementById('togglePassphrase'),
+  lockError: document.getElementById('lockError'),
+  unlockButton: document.getElementById('unlockButton'),
+  lockButton: document.getElementById('lockButton'),
+  themeToggle: document.getElementById('themeToggle'),
+  appearanceButton: document.getElementById('appearanceButton'),
+  appearancePanel: document.getElementById('appearancePanel'),
+  closeAppearance: document.getElementById('closeAppearance'),
+  themeButtons: [...document.querySelectorAll('[data-theme-mode]')],
+  transparencyRange: document.getElementById('transparencyRange'),
+  transparencyValue: document.getElementById('transparencyValue'),
+  tickerTrack: document.getElementById('tickerTrack'),
+};
+
+const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
+const finePointer = window.matchMedia('(hover: hover) and (pointer: fine)');
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+const appearance = loadAppearance();
+
+const today = new Date();
+const defaultFrom = toDateString(startOfMonth(today));
+const defaultTo = toDateString(new Date(today.getFullYear(), today.getMonth() + 1, 0));
+
+const state = {
+  from: defaultFrom,
+  to: defaultTo,
+  search: '',
+  categories: new Set(),
+  sources: new Set(),
+  breakdownType: 'expense',
+};
+
+let transactions = [];
+let appStarted = false;
+
+let formType = 'expense';
+let editingId = null;
+
+function loadAppearance() {
+  const fallback = { mode: 'auto', transparency: 55 };
+  try {
+    const raw = localStorage.getItem(APPEARANCE_KEY);
+    if (!raw) return fallback;
+    const saved = JSON.parse(raw);
+    const mode = saved && ['auto', 'light', 'dark'].includes(saved.mode) ? saved.mode : 'auto';
+    const rawValue = Number(saved && saved.transparency);
+    const transparency = Number.isFinite(rawValue) ? Math.min(100, Math.max(0, rawValue)) : 55;
+    return { mode, transparency };
+  } catch {
+    return fallback;
+  }
+}
+
+function saveAppearance() {
+  try {
+    localStorage.setItem(APPEARANCE_KEY, JSON.stringify(appearance));
+  } catch {
+  }
+}
+
+function resolveTheme() {
+  if (appearance.mode !== 'auto') return appearance.mode;
+  return systemTheme.matches ? 'dark' : 'light';
+}
+
+function applyAppearance() {
+  const root = document.documentElement;
+  const theme = resolveTheme();
+  root.dataset.theme = theme;
+  root.style.setProperty('--transparency', String(appearance.transparency / 100));
+
+  const themeColor = document.getElementById('themeColor');
+  if (themeColor) themeColor.setAttribute('content', theme === 'dark' ? '#040711' : '#e8f0fb');
+
+  if (els.themeToggle) {
+    els.themeToggle.setAttribute('aria-label', theme === 'dark' ? 'Ganti ke mode terang' : 'Ganti ke mode gelap');
+  }
+
+  for (const button of els.themeButtons) {
+    button.setAttribute('aria-pressed', String(button.dataset.themeMode === appearance.mode));
+  }
+
+  if (els.transparencyRange) {
+    els.transparencyRange.value = String(appearance.transparency);
+    els.transparencyRange.style.setProperty('--fill', `${appearance.transparency}%`);
+  }
+  if (els.transparencyValue) els.transparencyValue.textContent = `${appearance.transparency}%`;
+}
+
+function setAppearanceMode(mode) {
+  if (!['auto', 'light', 'dark'].includes(mode)) return;
+  appearance.mode = mode;
+  saveAppearance();
+  applyAppearance();
+}
+
+function setTransparency(value) {
+  const next = Number(value);
+  if (!Number.isFinite(next)) return;
+  appearance.transparency = Math.min(100, Math.max(0, Math.round(next)));
+  saveAppearance();
+  applyAppearance();
+}
+
+function closeAppearancePanel() {
+  if (!els.appearancePanel) return;
+  els.appearancePanel.hidden = true;
+  els.appearanceButton.setAttribute('aria-expanded', 'false');
+}
+
+function toggleAppearancePanel() {
+  if (!els.appearancePanel) return;
+  const willOpen = els.appearancePanel.hidden;
+  closeMenus();
+  els.appearancePanel.hidden = !willOpen;
+  els.appearanceButton.setAttribute('aria-expanded', String(willOpen));
+}
+
+function setupAppearance() {
+  applyAppearance();
+
+  els.themeToggle.addEventListener('click', () => {
+    setAppearanceMode(resolveTheme() === 'dark' ? 'light' : 'dark');
+  });
+
+  els.appearanceButton.addEventListener('click', (event) => {
+    event.stopPropagation();
+    toggleAppearancePanel();
+  });
+
+  els.closeAppearance.addEventListener('click', closeAppearancePanel);
+
+  for (const button of els.themeButtons) {
+    button.addEventListener('click', () => setAppearanceMode(button.dataset.themeMode));
+  }
+
+  els.transparencyRange.addEventListener('input', () => {
+    setTransparency(els.transparencyRange.value);
+  });
+
+  systemTheme.addEventListener('change', () => {
+    if (appearance.mode === 'auto') applyAppearance();
+  });
+}
+
+let scrollTicking = false;
+
+function updateScrollUi() {
+  const scrolled = window.scrollY > 18;
+  els.header.classList.toggle('is-scrolled', scrolled);
+  const max = document.documentElement.scrollHeight - window.innerHeight;
+  const progress = max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0;
+  els.scrollProgress.style.transform = `scaleX(${progress})`;
+  scrollTicking = false;
+}
+
+function setupScrollUi() {
+  updateScrollUi();
+  window.addEventListener(
+    'scroll',
+    () => {
+      if (scrollTicking) return;
+      scrollTicking = true;
+      requestAnimationFrame(updateScrollUi);
+    },
+    { passive: true },
+  );
+  window.addEventListener('resize', () => {
+    if (scrollTicking) return;
+    scrollTicking = true;
+    requestAnimationFrame(updateScrollUi);
+  });
+}
+
+function setupReveals() {
+  const items = [...document.querySelectorAll('.reveal')];
+  if (!('IntersectionObserver' in window) || reducedMotion.matches) {
+    for (const item of items) item.classList.add('is-visible');
+    return;
+  }
+
+  const observer = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        entry.target.classList.add('is-visible');
+        observer.unobserve(entry.target);
+      }
+    },
+    { threshold: 0.1, rootMargin: '0px 0px -6% 0px' },
+  );
+
+  for (const item of items) observer.observe(item);
+
+  reducedMotion.addEventListener('change', () => {
+    if (!reducedMotion.matches) return;
+    for (const item of items) {
+      item.classList.add('is-visible');
+      observer.unobserve(item);
+    }
+  });
+}
+
+function setupTilt() {
+  for (const card of document.querySelectorAll('[data-tilt]')) {
+    const strength = Number(card.dataset.tiltStrength) || 4;
+
+    const resetTilt = () => {
+      card.classList.remove('is-tilting');
+      card.style.setProperty('--rx', '0deg');
+      card.style.setProperty('--ry', '0deg');
+    };
+
+    card.addEventListener('pointermove', (event) => {
+      if (!finePointer.matches || reducedMotion.matches || event.pointerType === 'touch') return;
+      if (event.target instanceof Element && event.target.closest('input, select, button, label, textarea')) {
+        resetTilt();
+        return;
+      }
+      const rect = card.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const x = (event.clientX - rect.left) / rect.width;
+      const y = (event.clientY - rect.top) / rect.height;
+      card.classList.add('is-tilting');
+      card.style.setProperty('--rx', `${((0.5 - y) * strength).toFixed(2)}deg`);
+      card.style.setProperty('--ry', `${((x - 0.5) * strength * 1.35).toFixed(2)}deg`);
+      card.style.setProperty('--gx', `${(x * 100).toFixed(1)}%`);
+      card.style.setProperty('--gy', `${(y * 100).toFixed(1)}%`);
+    });
+
+    card.addEventListener('pointerleave', resetTilt);
+    card.addEventListener('pointercancel', resetTilt);
+  }
+
+  window.addEventListener(
+    'pointermove',
+    (event) => {
+      if (!finePointer.matches || reducedMotion.matches || event.pointerType === 'touch') return;
+      document.documentElement.style.setProperty('--pointer-x', ((event.clientX / window.innerWidth) - 0.5).toFixed(3));
+      document.documentElement.style.setProperty('--pointer-y', ((event.clientY / window.innerHeight) - 0.5).toFixed(3));
+    },
+    { passive: true },
+  );
+}
+
+function pad(number) {
+  return String(number).padStart(2, '0');
+}
+
+function startOfMonth(date) {
+  return new Date(date.getFullYear(), date.getMonth(), 1);
+}
+
+function toDateString(date) {
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function parseDateString(value) {
+  const [year, month, day] = value.split('-').map(Number);
+  return new Date(year, month - 1, day);
+}
+
+function formatAmountInput(value) {
+  const digits = value.replace(/\D/g, '');
+  return digits ? Number(digits).toLocaleString('id-ID') : '';
+}
+
+function getCategory(type, id) {
+  return CATEGORIES[type].find((category) => category.id === id) || { id, name: 'Lainnya', icon: '📦' };
+}
+
+function getAnyCategory(id) {
+  return CATEGORIES.expense.find((category) => category.id === id) || CATEGORIES.income.find((category) => category.id === id) || null;
+}
+
+function sourceIcon(source) {
+  return SOURCE_ICONS[source] || '👛';
+}
+
+function normalizeTransaction(tx) {
+  return {
+    ...tx,
+    name: typeof tx.name === 'string' ? tx.name : '',
+    source: typeof tx.source === 'string' ? tx.source : '',
+  };
+}
+
+function migrateLegacyTransaction(tx) {
+  if (typeof tx.source === 'string') return normalizeTransaction(tx);
+  let note = typeof tx.note === 'string' ? tx.note : '';
+  let source = '';
+  const match = note.match(/ \(([^()]+)\)$/);
+  if (match) {
+    source = match[1];
+    note = note.slice(0, match.index).trim();
+  }
+  return normalizeTransaction({ ...tx, note, source });
+}
+
+function isTransaction(tx) {
+  return (
+    tx &&
+    typeof tx === 'object' &&
+    typeof tx.id === 'string' &&
+    (tx.type === 'income' || tx.type === 'expense') &&
+    typeof tx.amount === 'number' &&
+    tx.amount > 0 &&
+    typeof tx.date === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(tx.date) &&
+    typeof tx.category === 'string'
+  );
+}
+
+function loadTransactions() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw !== null) {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.map(normalizeTransaction).filter(isTransaction) : [];
+    }
+    const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (legacyRaw !== null) {
+      const parsed = JSON.parse(legacyRaw);
+      if (Array.isArray(parsed)) return parsed.map(migrateLegacyTransaction).filter(isTransaction);
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function saveTransactions() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(transactions));
+  } catch {
+    /* penyimpanan tidak tersedia: data tetap ada selama halaman terbuka */
+  }
+}
+
+function base64ToBytes(value) {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
+}
+
+function normalizePassphrase(value) {
+  return value.trim().replace(/\s+/g, '').toUpperCase();
+}
+
+async function decryptSeed(passphrase) {
+  const encoder = new TextEncoder();
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(passphrase),
+    'PBKDF2',
+    false,
+    ['deriveKey'],
+  );
+  const key = await crypto.subtle.deriveKey(
+    {
+      name: 'PBKDF2',
+      salt: base64ToBytes(seedVault.salt),
+      iterations: seedVault.iterations,
+      hash: 'SHA-256',
+    },
+    keyMaterial,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['decrypt'],
+  );
+  const plainBuffer = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: base64ToBytes(seedVault.iv), tagLength: 128 },
+    key,
+    base64ToBytes(seedVault.ciphertext),
+  );
+  const parsed = JSON.parse(new TextDecoder().decode(plainBuffer));
+  if (!Array.isArray(parsed)) throw new Error('Data tidak dapat dibaca.');
+  return parsed.map(normalizeTransaction).filter(isTransaction);
+}
+
+function clearLockError() {
+  els.lockError.textContent = '';
+  els.lockError.hidden = true;
+}
+
+function showLockError(message) {
+  els.lockError.textContent = message;
+  els.lockError.hidden = false;
+}
+
+function setPassphraseVisible(visible) {
+  els.passphraseInput.type = visible ? 'text' : 'password';
+  els.togglePassphrase.setAttribute('aria-pressed', String(visible));
+  const label = visible ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi';
+  els.togglePassphrase.setAttribute('aria-label', label);
+  els.togglePassphrase.title = label;
+}
+
+function startApp() {
+  if (appStarted) return;
+  appStarted = true;
+  els.lockScreen.hidden = true;
+  els.header.hidden = false;
+  els.main.hidden = false;
+  els.addButton.hidden = false;
+  els.dialog.hidden = false;
+  setupScrollUi();
+  setupReveals();
+  setupTilt();
+  buildCategoryMenu();
+  handleMenu(els.categoryMenu, state.categories);
+  handleMenu(els.sourceMenu, state.sources);
+  refreshSourceOptions();
+  render();
+}
+
+async function handleUnlock(event) {
+  event.preventDefault();
+  clearLockError();
+
+  if (!globalThis.crypto || !crypto.subtle) {
+    showLockError('Login ini membutuhkan browser dengan koneksi aman (HTTPS).');
+    return;
+  }
+
+  const passphrase = normalizePassphrase(els.passphraseInput.value);
+  if (!passphrase) {
+    showLockError('Masukkan kata sandi terlebih dahulu.');
+    els.passphraseInput.focus();
+    return;
+  }
+
+  els.unlockButton.disabled = true;
+  els.unlockButton.textContent = 'Membuka...';
+
+  try {
+    const seedTransactions = await decryptSeed(passphrase);
+    const stored = loadTransactions();
+    transactions = stored === null ? seedTransactions : stored;
+    if (stored === null) saveTransactions();
+
+    els.passphraseInput.value = '';
+    setPassphraseVisible(false);
+    startApp();
+  } catch {
+    showLockError('Kata sandi salah. Coba lagi.');
+    els.passphraseInput.select();
+  } finally {
+    els.unlockButton.disabled = false;
+    els.unlockButton.textContent = 'Buka';
+  }
+}
+
+function setupLockScreen() {
+  els.unlockForm.addEventListener('submit', handleUnlock);
+
+  els.togglePassphrase.addEventListener('click', () => {
+    setPassphraseVisible(els.passphraseInput.type === 'password');
+    els.passphraseInput.focus();
+  });
+
+  els.lockButton.addEventListener('click', () => {
+    window.location.reload();
+  });
+}
+
+function inDateRange(tx) {
+  if (state.from && tx.date < state.from) return false;
+  if (state.to && tx.date > state.to) return false;
+  return true;
+}
+
+function matchesSearch(tx) {
+  const query = state.search.trim().toLowerCase();
+  if (!query) return true;
+  const category = getCategory(tx.type, tx.category);
+  const haystack = [
+    category.name,
+    tx.name || '',
+    tx.note || '',
+    tx.source || '',
+    tx.type === 'income' ? 'pemasukan' : 'pengeluaran',
+    String(tx.amount),
+    rupiah.format(tx.amount),
+  ]
+    .join(' ')
+    .toLowerCase();
+  return query.split(/\s+/).every((word) => haystack.includes(word));
+}
+
+function matchesCategories(tx) {
+  return state.categories.size === 0 || state.categories.has(tx.category);
+}
+
+function matchesSources(tx) {
+  return state.sources.size === 0 || state.sources.has(tx.source);
+}
+
+function hasActiveFilters() {
+  return Boolean(state.search.trim()) || state.categories.size > 0 || state.sources.size > 0;
+}
+
+function isDefaultRange() {
+  return state.from === defaultFrom && state.to === defaultTo;
+}
+
+function formatPeriod() {
+  const from = state.from ? parseDateString(state.from) : null;
+  const to = state.to ? parseDateString(state.to) : null;
+  if (from && to) {
+    if (state.from === state.to) return shortDateFormatter.format(from);
+    return `${shortDateFormatter.format(from)} – ${shortDateFormatter.format(to)}`;
+  }
+  if (from) return `Sejak ${shortDateFormatter.format(from)}`;
+  if (to) return `Sampai ${shortDateFormatter.format(to)}`;
+  return 'Semua tanggal';
+}
+
+function sumAmounts(list) {
+  let income = 0;
+  let expense = 0;
+  for (const tx of list) {
+    if (tx.type === 'income') income += tx.amount;
+    else expense += tx.amount;
+  }
+  return { income, expense, balance: income - expense };
+}
+
+function groupTotals(list, type, getKey) {
+  const totals = new Map();
+  let total = 0;
+  for (const tx of list) {
+    if (tx.type !== type) continue;
+    const key = getKey(tx);
+    totals.set(key, (totals.get(key) || 0) + tx.amount);
+    total += tx.amount;
+  }
+  return { totals, total };
+}
+
+function formatSavingNote({ income, expense, balance }) {
+  if (income > 0) {
+    const rate = Math.round((balance / income) * 100);
+    const rateText = String(rate).replace('-', '−');
+    return `Pemasukan − Pengeluaran · ${rateText}% dari pemasukan`;
+  }
+  if (expense > 0) {
+    return 'Pemasukan − Pengeluaran · belum ada pemasukan';
+  }
+  return 'Pemasukan − Pengeluaran';
+}
+
+function render() {
+  const rangeList = transactions.filter((tx) => inDateRange(tx) && matchesSearch(tx));
+  const tableList = rangeList.filter((tx) => matchesCategories(tx) && matchesSources(tx));
+
+  const totals = sumAmounts(tableList);
+  els.savingTotal.textContent = rupiah.format(totals.balance);
+  els.savingTotal.classList.toggle('negative', totals.balance < 0);
+  els.savingNote.textContent = formatSavingNote(totals);
+  els.incomeTotal.textContent = rupiah.format(totals.income);
+  els.expenseTotal.textContent = rupiah.format(totals.expense);
+  els.periodLabel.textContent = formatPeriod();
+  els.transactionCount.textContent = tableList.length ? `${tableList.length} transaksi` : '';
+
+  renderTicker(tableList, totals);
+  renderCharts(rangeList);
+  renderTransactions(tableList);
+  syncFilterControls(rangeList);
+}
+
+function renderTicker(tableList, totals) {
+  if (!els.tickerTrack) return;
+  const items = [
+    `Periode ${formatPeriod()}`,
+    `Saving ${rupiah.format(totals.balance)}`,
+    `Pemasukan ${rupiah.format(totals.income)}`,
+    `Pengeluaran ${rupiah.format(totals.expense)}`,
+    `${tableList.length} transaksi`,
+  ];
+
+  els.tickerTrack.innerHTML = '';
+  for (let pass = 0; pass < 2; pass += 1) {
+    const group = document.createElement('div');
+    group.className = 'ticker-group';
+    if (pass === 1) group.setAttribute('aria-hidden', 'true');
+    for (const text of items) {
+      const item = document.createElement('span');
+      item.className = 'ticker-item';
+      item.textContent = text;
+      group.appendChild(item);
+    }
+    els.tickerTrack.appendChild(group);
+  }
+}
+
+function renderCharts(rangeList) {
+  const catBase = rangeList.filter((tx) => matchesSources(tx));
+  const catGrouped = groupTotals(catBase, state.breakdownType, (tx) => tx.category);
+  const catRows = [...catGrouped.totals.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([id, amount]) => {
+      const category = getCategory(state.breakdownType, id);
+      return {
+        key: id,
+        icon: category.icon,
+        name: category.name,
+        amount,
+        percent: catGrouped.total ? (amount / catGrouped.total) * 100 : 0,
+      };
+    });
+
+  renderBarList(els.breakdownList, catRows, {
+    dataType: state.breakdownType,
+    selectedSet: state.categories,
+    onToggle: toggleCategory,
+    emptyText:
+      state.breakdownType === 'expense'
+        ? 'Tidak ada pengeluaran pada filter ini.'
+        : 'Tidak ada pemasukan pada filter ini.',
+  });
+
+  const sourceBase = rangeList.filter((tx) => matchesCategories(tx));
+  const sourceGrouped = groupTotals(sourceBase, state.breakdownType, (tx) => tx.source);
+  const sourceRows = [...sourceGrouped.totals.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([source, amount]) => ({
+      key: source,
+      icon: sourceIcon(source),
+      name: source || 'Tanpa sumber',
+      amount,
+      percent: sourceGrouped.total ? (amount / sourceGrouped.total) * 100 : 0,
+    }));
+
+  renderBarList(els.sourceList, sourceRows, {
+    dataType: state.breakdownType,
+    selectedSet: state.sources,
+    onToggle: toggleSource,
+    emptyText: 'Tidak ada data sumber dana pada filter ini.',
+  });
+}
+
+function renderBarList(listEl, rows, { dataType, selectedSet, onToggle, emptyText }) {
+  listEl.innerHTML = '';
+  listEl.dataset.type = dataType;
+
+  if (!rows.length) {
+    const empty = document.createElement('p');
+    empty.className = 'empty';
+    empty.textContent = emptyText;
+    listEl.appendChild(empty);
+    return;
+  }
+
+  for (const [rowIndex, row] of rows.entries()) {
+    const selected = selectedSet.has(row.key);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `breakdown-row${selected ? ' selected' : ''}`;
+    button.setAttribute('aria-pressed', String(selected));
+    button.style.setProperty('--i', String(rowIndex));
+    button.addEventListener('click', () => onToggle(row.key));
+
+    const top = document.createElement('span');
+    top.className = 'breakdown-top';
+
+    const icon = document.createElement('span');
+    icon.className = 'cat-icon';
+    icon.textContent = row.icon;
+    icon.setAttribute('aria-hidden', 'true');
+
+    const name = document.createElement('span');
+    name.className = 'cat-name';
+    name.textContent = row.name;
+
+    const pct = document.createElement('span');
+    pct.className = 'cat-percent';
+    pct.textContent = `${Math.round(row.percent)}%`;
+
+    const value = document.createElement('span');
+    value.className = 'cat-value';
+    value.textContent = rupiah.format(row.amount);
+
+    top.append(icon, name, pct, value);
+
+    const bar = document.createElement('span');
+    bar.className = 'bar';
+    const fill = document.createElement('span');
+    fill.style.setProperty('--w', `${row.percent.toFixed(1)}%`);
+    fill.style.setProperty('--i', String(rowIndex));
+    bar.appendChild(fill);
+
+    button.append(top, bar);
+    listEl.appendChild(button);
+  }
+}
+
+function renderTransactions(list) {
+  const listEl = els.transactionList;
+  listEl.innerHTML = '';
+
+  if (!list.length) {
+    const empty = document.createElement('p');
+    empty.className = 'empty';
+    empty.textContent = hasActiveFilters()
+      ? 'Tidak ada transaksi yang cocok dengan filter.'
+      : 'Belum ada transaksi pada rentang tanggal ini. Tekan tombol + untuk mulai mencatat.';
+    listEl.appendChild(empty);
+    return;
+  }
+
+  const sorted = [...list].sort((a, b) => {
+    if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+    return (b.createdAt || 0) - (a.createdAt || 0);
+  });
+
+  const groups = new Map();
+  for (const tx of sorted) {
+    if (!groups.has(tx.date)) groups.set(tx.date, []);
+    groups.get(tx.date).push(tx);
+  }
+
+  for (const [dateStr, items] of groups) {
+    const group = document.createElement('section');
+    group.className = 'day-group';
+
+    const heading = document.createElement('h3');
+    heading.className = 'day-title';
+    heading.textContent = dateFormatter.format(parseDateString(dateStr));
+    group.appendChild(heading);
+
+    for (const [itemIndex, tx] of items.entries()) {
+      const category = getCategory(tx.type, tx.category);
+
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'transaction';
+      row.style.setProperty('--i', String(Math.min(itemIndex, 8)));
+      row.addEventListener('click', () => openEdit(tx));
+
+      const icon = document.createElement('span');
+      icon.className = 'tx-icon';
+      icon.textContent = category.icon;
+      icon.setAttribute('aria-hidden', 'true');
+
+      const main = document.createElement('span');
+      main.className = 'tx-main';
+
+      const catName = document.createElement('span');
+      catName.className = 'tx-category';
+      catName.textContent = category.name;
+
+      const meta = document.createElement('span');
+      meta.className = 'tx-meta';
+      meta.textContent =
+        [tx.name, tx.note, tx.source].filter(Boolean).join(' · ') ||
+        (tx.type === 'income' ? 'Pemasukan' : 'Pengeluaran');
+
+      const amount = document.createElement('span');
+      amount.className = `tx-amount ${tx.type}`;
+      amount.textContent = `${tx.type === 'expense' ? '−' : '+'}${rupiah.format(tx.amount)}`;
+
+      main.append(catName, meta);
+      row.append(icon, main, amount);
+      group.appendChild(row);
+    }
+
+    listEl.appendChild(group);
+  }
+}
+
+function toggleCategory(id) {
+  if (state.categories.has(id)) state.categories.delete(id);
+  else state.categories.add(id);
+  render();
+}
+
+function toggleSource(source) {
+  if (state.sources.has(source)) state.sources.delete(source);
+  else state.sources.add(source);
+  render();
+}
+
+function syncFilterControls(rangeList) {
+  if (els.fromDate.value !== state.from) els.fromDate.value = state.from;
+  if (els.toDate.value !== state.to) els.toDate.value = state.to;
+
+  const presets = getPresetRanges();
+  for (const button of els.presetButtons) {
+    const preset = presets[button.dataset.preset];
+    const active = Boolean(preset) && state.from === preset.from && state.to === preset.to;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  }
+
+  const categoryCounts = new Map();
+  const sourceCounts = new Map();
+  for (const tx of rangeList) {
+    categoryCounts.set(tx.category, (categoryCounts.get(tx.category) || 0) + 1);
+    sourceCounts.set(tx.source, (sourceCounts.get(tx.source) || 0) + 1);
+  }
+
+  syncMenu(els.categoryMenu, categoryCounts, state.categories);
+  syncMenu(els.sourceMenu, sourceCounts, state.sources);
+  syncMultiButton(els.categoryMulti, 'Kategori', state.categories.size);
+  syncMultiButton(els.sourceMulti, 'Sumber Dana', state.sources.size);
+
+  renderActiveFilters();
+  els.resetFilters.hidden = !(hasActiveFilters() || !isDefaultRange());
+}
+
+function syncMenu(menu, counts, selectedSet) {
+  for (const input of menu.querySelectorAll('input[type="checkbox"]')) {
+    const value = input.dataset.value;
+    const count = counts.get(value) || 0;
+    input.checked = selectedSet.has(value);
+    input.dataset.count = String(count);
+    const option = input.closest('.multi-option');
+    if (!option) continue;
+    option.classList.toggle('zero', count === 0);
+    const countEl = option.querySelector('.option-count');
+    if (countEl) countEl.textContent = String(count);
+  }
+}
+
+function syncMultiButton(multi, label, count) {
+  const toggle = multi.querySelector('.multi-toggle');
+  toggle.querySelector('.multi-label').textContent = label;
+  const countEl = toggle.querySelector('.multi-count');
+  countEl.textContent = count ? String(count) : '';
+  countEl.hidden = count === 0;
+  toggle.classList.toggle('has-value', count > 0);
+}
+
+function renderActiveFilters() {
+  const container = els.activeFilters;
+  container.innerHTML = '';
+
+  const addChip = (label, onRemove) => {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'filter-chip';
+    chip.textContent = `${label} ×`;
+    chip.setAttribute('aria-label', `Hapus filter ${label}`);
+    chip.addEventListener('click', onRemove);
+    container.appendChild(chip);
+  };
+
+  for (const id of state.categories) {
+    const category = getAnyCategory(id);
+    addChip(category ? `${category.icon} ${category.name}` : id, () => {
+      state.categories.delete(id);
+      render();
+    });
+  }
+  for (const source of state.sources) {
+    addChip(source || 'Tanpa sumber', () => {
+      state.sources.delete(source);
+      render();
+    });
+  }
+
+  container.hidden = container.childElementCount === 0;
+}
+
+function getPresetRanges() {
+  const now = new Date();
+  const todayStr = toDateString(now);
+  const weekStart = toDateString(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6));
+  const monthStart = toDateString(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29));
+  const thisMonthStart = toDateString(startOfMonth(now));
+  const thisMonthEnd = toDateString(new Date(now.getFullYear(), now.getMonth() + 1, 0));
+  return {
+    today: { from: todayStr, to: todayStr },
+    '7d': { from: weekStart, to: todayStr },
+    '30d': { from: monthStart, to: todayStr },
+    month: { from: thisMonthStart, to: thisMonthEnd },
+    all: { from: '', to: '' },
+  };
+}
+
+function buildMenuActions() {
+  const actions = document.createElement('div');
+  actions.className = 'multi-actions';
+
+  const all = document.createElement('button');
+  all.type = 'button';
+  all.dataset.action = 'all';
+  all.textContent = 'Pilih semua';
+
+  const clear = document.createElement('button');
+  clear.type = 'button';
+  clear.dataset.action = 'clear';
+  clear.textContent = 'Kosongkan';
+
+  actions.append(all, clear);
+  return actions;
+}
+
+function buildOption({ value, label, icon, count = 0 }) {
+  const option = document.createElement('label');
+  option.className = 'multi-option';
+
+  const input = document.createElement('input');
+  input.type = 'checkbox';
+  input.dataset.value = value;
+  input.dataset.count = String(count);
+
+  const iconEl = document.createElement('span');
+  iconEl.className = 'option-icon';
+  iconEl.textContent = icon;
+  iconEl.setAttribute('aria-hidden', 'true');
+
+  const name = document.createElement('span');
+  name.className = 'option-name';
+  name.textContent = label;
+
+  const countEl = document.createElement('span');
+  countEl.className = 'option-count';
+  countEl.textContent = String(count);
+
+  option.append(input, iconEl, name, countEl);
+  return option;
+}
+
+function buildCategoryMenu() {
+  const menu = els.categoryMenu;
+  menu.innerHTML = '';
+  menu.appendChild(buildMenuActions());
+
+  for (const type of ['expense', 'income']) {
+    const heading = document.createElement('p');
+    heading.className = 'multi-group';
+    heading.textContent = type === 'expense' ? 'Pengeluaran' : 'Pemasukan';
+    menu.appendChild(heading);
+    for (const category of CATEGORIES[type]) {
+      menu.appendChild(buildOption({ value: category.id, label: category.name, icon: category.icon }));
+    }
+  }
+}
+
+function buildSourceMenu(sources) {
+  const menu = els.sourceMenu;
+  menu.innerHTML = '';
+  menu.appendChild(buildMenuActions());
+
+  if (transactions.some((tx) => tx.source === '')) sources = [...sources, ''];
+  for (const source of sources) {
+    menu.appendChild(buildOption({ value: source, label: source || 'Tanpa sumber', icon: sourceIcon(source) }));
+  }
+}
+
+function handleMenu(menu, selectedSet) {
+  menu.addEventListener('change', (event) => {
+    const input = event.target.closest('input[type="checkbox"]');
+    if (!input) return;
+    if (input.checked) selectedSet.add(input.dataset.value);
+    else selectedSet.delete(input.dataset.value);
+    render();
+  });
+
+  menu.addEventListener('click', (event) => {
+    const action = event.target.closest('[data-action]');
+    if (!action) return;
+    if (action.dataset.action === 'clear') {
+      selectedSet.clear();
+    } else if (action.dataset.action === 'all') {
+      for (const input of menu.querySelectorAll('input[type="checkbox"]')) {
+        if (Number(input.dataset.count) > 0) selectedSet.add(input.dataset.value);
+      }
+    }
+    render();
+  });
+}
+
+function refreshSourceOptions() {
+  const customSources = [...new Set(transactions.map((tx) => tx.source).filter((source) => source && !SOURCE_OPTIONS.includes(source)))].sort((a, b) =>
+    a.localeCompare(b, 'id'),
+  );
+  buildSourceMenu([...SOURCE_OPTIONS, ...customSources]);
+}
+
+function closeMenus(except) {
+  for (const multi of document.querySelectorAll('.multi')) {
+    if (multi === except) continue;
+    multi.querySelector('.multi-menu').hidden = true;
+    multi.querySelector('.multi-toggle').setAttribute('aria-expanded', 'false');
+  }
+}
+
+function fillCategories() {
+  const categories = CATEGORIES[formType];
+  const previous = els.categorySelect.value;
+  els.categorySelect.innerHTML = '';
+  for (const category of categories) {
+    const option = document.createElement('option');
+    option.value = category.id;
+    option.textContent = `${category.icon} ${category.name}`;
+    els.categorySelect.appendChild(option);
+  }
+  if (categories.some((category) => category.id === previous)) {
+    els.categorySelect.value = previous;
+  }
+}
+
+function setFormType(type) {
+  formType = type;
+  els.typeExpense.setAttribute('aria-pressed', String(type === 'expense'));
+  els.typeIncome.setAttribute('aria-pressed', String(type === 'income'));
+  fillCategories();
+}
+
+function showError(message) {
+  els.formError.textContent = message;
+  els.formError.hidden = false;
+}
+
+function clearError() {
+  els.formError.hidden = true;
+  els.formError.textContent = '';
+}
+
+function setFormSelectValue(select, value) {
+  for (const option of [...select.options]) {
+    if (option.dataset.custom === 'true') option.remove();
+  }
+  if (value && ![...select.options].some((option) => option.value === value)) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = value;
+    option.dataset.custom = 'true';
+    select.appendChild(option);
+  }
+  select.value = value || '';
+}
+
+function openAdd() {
+  editingId = null;
+  els.dialogTitle.textContent = 'Tambah Transaksi';
+  els.amountInput.value = '';
+  els.noteInput.value = '';
+  setFormSelectValue(els.nameSelect, '');
+  setFormSelectValue(els.sourceSelect, '');
+  els.dateInput.value = toDateString(new Date());
+  els.categorySelect.value = '';
+  els.deleteButton.hidden = true;
+  clearError();
+  setFormType('expense');
+  els.dialog.showModal();
+}
+
+function openEdit(tx) {
+  editingId = tx.id;
+  els.dialogTitle.textContent = 'Edit Transaksi';
+  els.amountInput.value = formatAmountInput(String(tx.amount));
+  els.noteInput.value = tx.note || '';
+  setFormSelectValue(els.nameSelect, tx.name || '');
+  setFormSelectValue(els.sourceSelect, tx.source || '');
+  els.dateInput.value = tx.date;
+  els.deleteButton.hidden = false;
+  clearError();
+  setFormType(tx.type);
+  els.categorySelect.value = tx.category;
+  els.dialog.showModal();
+}
+
+function setBreakdownType(type) {
+  if (state.breakdownType === type) return;
+  state.breakdownType = type;
+  state.categories.clear();
+  els.tabExpense.setAttribute('aria-selected', String(type === 'expense'));
+  els.tabIncome.setAttribute('aria-selected', String(type === 'income'));
+  render();
+}
+
+els.presetButtons.forEach((button) => {
+  button.addEventListener('click', () => {
+    const preset = getPresetRanges()[button.dataset.preset];
+    if (!preset) return;
+    state.from = preset.from;
+    state.to = preset.to;
+    render();
+  });
+});
+
+els.fromDate.addEventListener('change', () => {
+  state.from = els.fromDate.value;
+  if (state.from && state.to && state.from > state.to) {
+    state.to = state.from;
+  }
+  render();
+});
+
+els.toDate.addEventListener('change', () => {
+  state.to = els.toDate.value;
+  if (state.from && state.to && state.from > state.to) {
+    state.from = state.to;
+  }
+  render();
+});
+
+els.searchInput.addEventListener('input', () => {
+  state.search = els.searchInput.value;
+  render();
+});
+
+els.resetFilters.addEventListener('click', () => {
+  state.from = defaultFrom;
+  state.to = defaultTo;
+  state.search = '';
+  state.categories.clear();
+  state.sources.clear();
+  els.searchInput.value = '';
+  closeMenus();
+  render();
+});
+
+document.querySelectorAll('.multi-toggle').forEach((toggle) => {
+  toggle.addEventListener('click', (event) => {
+    event.stopPropagation();
+    const multi = toggle.closest('.multi');
+    const menu = multi.querySelector('.multi-menu');
+    const willOpen = menu.hidden;
+    closeAppearancePanel();
+    closeMenus(multi);
+    menu.hidden = !willOpen;
+    toggle.setAttribute('aria-expanded', String(willOpen));
+  });
+});
+
+document.addEventListener('click', (event) => {
+  if (!event.target.closest('.multi')) closeMenus();
+  if (!event.target.closest('#appearancePanel') && !event.target.closest('#appearanceButton')) {
+    closeAppearancePanel();
+  }
+});
+
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    closeMenus();
+    closeAppearancePanel();
+  }
+});
+
+els.tabExpense.addEventListener('click', () => setBreakdownType('expense'));
+els.tabIncome.addEventListener('click', () => setBreakdownType('income'));
+
+els.addButton.addEventListener('click', openAdd);
+els.closeDialog.addEventListener('click', () => els.dialog.close());
+
+els.dialog.addEventListener('click', (event) => {
+  if (event.target === els.dialog) els.dialog.close();
+});
+
+els.typeExpense.addEventListener('click', () => setFormType('expense'));
+els.typeIncome.addEventListener('click', () => setFormType('income'));
+
+els.amountInput.addEventListener('input', () => {
+  const formatted = formatAmountInput(els.amountInput.value);
+  if (els.amountInput.value !== formatted) els.amountInput.value = formatted;
+});
+
+els.form.addEventListener('submit', (event) => {
+  event.preventDefault();
+
+  const digits = els.amountInput.value.replace(/\D/g, '');
+  const amount = Number(digits);
+  const category = els.categorySelect.value;
+  const name = els.nameSelect.value;
+  const source = els.sourceSelect.value;
+  const date = els.dateInput.value;
+  const note = els.noteInput.value.trim();
+
+  clearError();
+
+  if (!amount || amount <= 0) {
+    showError('Masukkan jumlah yang lebih dari 0.');
+    els.amountInput.focus();
+    return;
+  }
+  if (!category) {
+    showError('Pilih kategori terlebih dahulu.');
+    els.categorySelect.focus();
+    return;
+  }
+  if (!name) {
+    showError('Pilih nama terlebih dahulu.');
+    els.nameSelect.focus();
+    return;
+  }
+  if (!source) {
+    showError('Pilih source expenses terlebih dahulu.');
+    els.sourceSelect.focus();
+    return;
+  }
+  if (!date) {
+    showError('Pilih tanggal transaksi.');
+    els.dateInput.focus();
+    return;
+  }
+
+  if (editingId) {
+    const index = transactions.findIndex((tx) => tx.id === editingId);
+    if (index !== -1) {
+      transactions[index] = { ...transactions[index], type: formType, amount, category, name, date, note, source };
+    }
+  } else {
+    transactions.push({
+      id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      type: formType,
+      amount,
+      category,
+      name,
+      date,
+      note,
+      source,
+      createdAt: Date.now(),
+    });
+  }
+
+  saveTransactions();
+  els.dialog.close();
+
+  if (state.from && date < state.from) state.from = date;
+  if (state.to && date > state.to) state.to = date;
+
+  refreshSourceOptions();
+  render();
+});
+
+els.deleteButton.addEventListener('click', () => {
+  if (!editingId) return;
+  const tx = transactions.find((item) => item.id === editingId);
+  if (!tx) return;
+
+  const confirmed = window.confirm('Hapus transaksi ini? Tindakan ini tidak bisa dibatalkan.');
+  if (!confirmed) return;
+
+  transactions = transactions.filter((item) => item.id !== editingId);
+  saveTransactions();
+  els.dialog.close();
+  refreshSourceOptions();
+  render();
+});
+
+setupAppearance();
+setupLockScreen();
