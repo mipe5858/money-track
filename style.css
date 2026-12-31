@@ -646,6 +646,53 @@ h1 {
   color: var(--muted);
 }
 
+.security-section {
+  margin-top: 15px;
+  padding-top: 14px;
+  border-top: 1px solid var(--glass-border-soft);
+}
+
+.security-section h3 {
+  font-size: 0.86rem;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.security-section .appearance-hint {
+  margin-top: 4px;
+  padding-top: 0;
+  border-top: none;
+}
+
+.security-btn {
+  width: 100%;
+  margin-top: 12px;
+  background: rgb(var(--glass-rgb) / var(--input-alpha));
+  color: var(--text);
+}
+
+.password-note {
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.field-hint {
+  font-size: 0.7rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.form-success {
+  padding: 9px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--income-soft);
+  background: var(--income-soft);
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--income);
+}
+
 .icon-btn {
   width: 34px;
   height: 34px;

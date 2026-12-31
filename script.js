@@ -3,6 +3,8 @@ import { seedVault } from './data.js';
 const STORAGE_KEY = 'money-track-transactions-v2';
 const LEGACY_STORAGE_KEY = 'money-track-transactions-v1';
 const APPEARANCE_KEY = 'money-track-appearance-v1';
+const LOCAL_VAULT_KEY = 'money-track-vault-v1';
+const VAULT_ITERATIONS = 600000;
 
 const CATEGORIES = {
   expense: [
@@ -106,6 +108,17 @@ const els = {
   transparencyRange: document.getElementById('transparencyRange'),
   transparencyValue: document.getElementById('transparencyValue'),
   tickerTrack: document.getElementById('tickerTrack'),
+  changePasswordButton: document.getElementById('changePasswordButton'),
+  passwordDialog: document.getElementById('passwordDialog'),
+  passwordForm: document.getElementById('passwordForm'),
+  closePasswordDialog: document.getElementById('closePasswordDialog'),
+  cancelPasswordChange: document.getElementById('cancelPasswordChange'),
+  currentPassphrase: document.getElementById('currentPassphrase'),
+  newPassphrase: document.getElementById('newPassphrase'),
+  confirmPassphrase: document.getElementById('confirmPassphrase'),
+  passwordError: document.getElementById('passwordError'),
+  passwordSuccess: document.getElementById('passwordSuccess'),
+  savePasswordButton: document.getElementById('savePasswordButton'),
 };
 
 const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
@@ -442,11 +455,39 @@ function base64ToBytes(value) {
   return bytes;
 }
 
+function bytesToBase64(bytes) {
+  let binary = '';
+  for (let index = 0; index < bytes.length; index += 1) {
+    binary += String.fromCharCode(bytes[index]);
+  }
+  return btoa(binary);
+}
+
 function normalizePassphrase(value) {
   return value.trim().replace(/\s+/g, '').toUpperCase();
 }
 
-async function decryptSeed(passphrase) {
+function toDecryptableVault(vault) {
+  if (
+    !vault ||
+    typeof vault !== 'object' ||
+    typeof vault.salt !== 'string' ||
+    typeof vault.iv !== 'string' ||
+    typeof vault.ciphertext !== 'string' ||
+    !Number.isInteger(vault.iterations) ||
+    vault.iterations < 1
+  ) {
+    return null;
+  }
+  return {
+    salt: vault.salt,
+    iv: vault.iv,
+    ciphertext: vault.ciphertext,
+    iterations: vault.iterations,
+  };
+}
+
+async function deriveVaultKey(passphrase, salt, iterations) {
   const encoder = new TextEncoder();
   const keyMaterial = await crypto.subtle.importKey(
     'raw',
@@ -455,26 +496,70 @@ async function decryptSeed(passphrase) {
     false,
     ['deriveKey'],
   );
-  const key = await crypto.subtle.deriveKey(
-    {
-      name: 'PBKDF2',
-      salt: base64ToBytes(seedVault.salt),
-      iterations: seedVault.iterations,
-      hash: 'SHA-256',
-    },
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
     keyMaterial,
     { name: 'AES-GCM', length: 256 },
     false,
-    ['decrypt'],
+    ['decrypt', 'encrypt'],
   );
+}
+
+async function decryptVault(vault, passphrase) {
+  const cleanVault = toDecryptableVault(vault);
+  if (!cleanVault) throw new Error('Vault tidak valid.');
+  const key = await deriveVaultKey(passphrase, base64ToBytes(cleanVault.salt), cleanVault.iterations);
   const plainBuffer = await crypto.subtle.decrypt(
-    { name: 'AES-GCM', iv: base64ToBytes(seedVault.iv), tagLength: 128 },
+    { name: 'AES-GCM', iv: base64ToBytes(cleanVault.iv), tagLength: 128 },
     key,
-    base64ToBytes(seedVault.ciphertext),
+    base64ToBytes(cleanVault.ciphertext),
   );
   const parsed = JSON.parse(new TextDecoder().decode(plainBuffer));
   if (!Array.isArray(parsed)) throw new Error('Data tidak dapat dibaca.');
   return parsed.map(normalizeTransaction).filter(isTransaction);
+}
+
+async function encryptVault(data, passphrase) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await deriveVaultKey(passphrase, salt, VAULT_ITERATIONS);
+  const plainBuffer = new TextEncoder().encode(JSON.stringify(data));
+  const cipherBuffer = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, tagLength: 128 },
+    key,
+    plainBuffer,
+  );
+  return {
+    version: 1,
+    iterations: VAULT_ITERATIONS,
+    salt: bytesToBase64(salt),
+    iv: bytesToBase64(iv),
+    ciphertext: bytesToBase64(new Uint8Array(cipherBuffer)),
+  };
+}
+
+async function decryptSeed(passphrase) {
+  return decryptVault(seedVault, passphrase);
+}
+
+function readLocalVault() {
+  try {
+    const raw = localStorage.getItem(LOCAL_VAULT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return toDecryptableVault(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalVault(vault) {
+  try {
+    localStorage.setItem(LOCAL_VAULT_KEY, JSON.stringify(vault));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function clearLockError() {
@@ -503,6 +588,7 @@ function startApp() {
   els.main.hidden = false;
   els.addButton.hidden = false;
   els.dialog.hidden = false;
+  els.passwordDialog.hidden = false;
   setupScrollUi();
   setupReveals();
   setupTilt();
@@ -533,9 +619,12 @@ async function handleUnlock(event) {
   els.unlockButton.textContent = 'Membuka...';
 
   try {
-    const seedTransactions = await decryptSeed(passphrase);
+    const localVault = readLocalVault();
+    const unlockedTransactions = localVault
+      ? await decryptVault(localVault, passphrase)
+      : await decryptSeed(passphrase);
     const stored = loadTransactions();
-    transactions = stored === null ? seedTransactions : stored;
+    transactions = stored === null ? unlockedTransactions : stored;
     if (stored === null) saveTransactions();
 
     els.passphraseInput.value = '';
@@ -560,6 +649,122 @@ function setupLockScreen() {
 
   els.lockButton.addEventListener('click', () => {
     window.location.reload();
+  });
+}
+
+function clearPasswordMessages() {
+  els.passwordError.textContent = '';
+  els.passwordError.hidden = true;
+  els.passwordSuccess.textContent = '';
+  els.passwordSuccess.hidden = true;
+}
+
+function showPasswordError(message) {
+  els.passwordSuccess.hidden = true;
+  els.passwordError.textContent = message;
+  els.passwordError.hidden = false;
+}
+
+function openPasswordDialog() {
+  closeAppearancePanel();
+  clearPasswordMessages();
+  els.currentPassphrase.value = '';
+  els.newPassphrase.value = '';
+  els.confirmPassphrase.value = '';
+  els.passwordDialog.showModal();
+  els.currentPassphrase.focus();
+}
+
+function closePasswordDialog() {
+  els.currentPassphrase.value = '';
+  els.newPassphrase.value = '';
+  els.confirmPassphrase.value = '';
+  clearPasswordMessages();
+  els.passwordDialog.close();
+}
+
+async function handleChangePassword(event) {
+  event.preventDefault();
+  clearPasswordMessages();
+
+  const currentPassphrase = normalizePassphrase(els.currentPassphrase.value);
+  const newPassphraseValue = normalizePassphrase(els.newPassphrase.value);
+  const confirmPassphraseValue = normalizePassphrase(els.confirmPassphrase.value);
+
+  if (!currentPassphrase) {
+    showPasswordError('Masukkan kata sandi lama terlebih dahulu.');
+    els.currentPassphrase.focus();
+    return;
+  }
+  if (!newPassphraseValue) {
+    showPasswordError('Masukkan kata sandi baru.');
+    els.newPassphrase.focus();
+    return;
+  }
+  if (newPassphraseValue.length < 8) {
+    showPasswordError('Kata sandi baru minimal 8 karakter.');
+    els.newPassphrase.focus();
+    return;
+  }
+  if (newPassphraseValue !== confirmPassphraseValue) {
+    showPasswordError('Kata sandi baru dan ulangannya tidak sama.');
+    els.confirmPassphrase.focus();
+    return;
+  }
+  if (newPassphraseValue === currentPassphrase) {
+    showPasswordError('Kata sandi baru harus berbeda dari kata sandi lama.');
+    els.newPassphrase.focus();
+    return;
+  }
+  if (!globalThis.crypto || !crypto.subtle) {
+    showPasswordError('Fitur ini membutuhkan browser dengan koneksi aman (HTTPS).');
+    return;
+  }
+
+  els.savePasswordButton.disabled = true;
+  els.savePasswordButton.textContent = 'Menyimpan...';
+
+  try {
+    const localVault = readLocalVault();
+    if (localVault) {
+      await decryptVault(localVault, currentPassphrase);
+    } else {
+      await decryptSeed(currentPassphrase);
+    }
+  } catch {
+    els.savePasswordButton.disabled = false;
+    els.savePasswordButton.textContent = 'Simpan kata sandi';
+    showPasswordError('Kata sandi lama salah.');
+    els.currentPassphrase.select();
+    return;
+  }
+
+  try {
+    const vault = await encryptVault(transactions, newPassphraseValue);
+    if (!writeLocalVault(vault)) {
+      throw new Error('Penyimpanan tidak tersedia.');
+    }
+    saveTransactions();
+    els.currentPassphrase.value = '';
+    els.newPassphrase.value = '';
+    els.confirmPassphrase.value = '';
+    els.passwordSuccess.textContent = 'Kata sandi berhasil diubah di perangkat ini.';
+    els.passwordSuccess.hidden = false;
+  } catch {
+    showPasswordError('Kata sandi gagal diubah. Coba lagi.');
+  } finally {
+    els.savePasswordButton.disabled = false;
+    els.savePasswordButton.textContent = 'Simpan kata sandi';
+  }
+}
+
+function setupPasswordDialog() {
+  els.changePasswordButton.addEventListener('click', openPasswordDialog);
+  els.passwordForm.addEventListener('submit', handleChangePassword);
+  els.closePasswordDialog.addEventListener('click', closePasswordDialog);
+  els.cancelPasswordChange.addEventListener('click', closePasswordDialog);
+  els.passwordDialog.addEventListener('click', (event) => {
+    if (event.target === els.passwordDialog) closePasswordDialog();
   });
 }
 
@@ -1344,3 +1549,4 @@ els.deleteButton.addEventListener('click', () => {
 
 setupAppearance();
 setupLockScreen();
+setupPasswordDialog();

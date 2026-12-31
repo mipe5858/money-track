@@ -97,7 +97,7 @@
             <path d="M12 2.5v2.2M12 19.3v2.2M4.3 4.3l1.6 1.6M18.1 18.1l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.3 19.7l1.6-1.6M18.1 5.9l1.6-1.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
           </svg>
         </button>
-        <button type="button" id="appearanceButton" class="header-btn glass" aria-label="Atur tampilan" aria-expanded="false" aria-controls="appearancePanel" title="Atur tampilan">
+        <button type="button" id="appearanceButton" class="header-btn glass" aria-label="Atur pengaturan" aria-expanded="false" aria-controls="appearancePanel" title="Atur pengaturan">
           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path d="M4 7h9M17 7h3M4 17h3M11 17h9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
             <circle cx="15" cy="7" r="2.2" stroke="currentColor" stroke-width="1.8"/>
@@ -108,8 +108,8 @@
 
       <div id="appearancePanel" class="appearance-panel glass" hidden>
         <div class="appearance-head">
-          <h2>Tampilan</h2>
-          <button type="button" id="closeAppearance" class="icon-btn" aria-label="Tutup pengaturan tampilan">×</button>
+          <h2>Pengaturan</h2>
+          <button type="button" id="closeAppearance" class="icon-btn" aria-label="Tutup pengaturan" title="Tutup pengaturan">×</button>
         </div>
 
         <div class="appearance-field">
@@ -134,6 +134,12 @@
         </div>
 
         <p class="appearance-hint">Geser untuk mengatur seberapa tembus pandang kartu kaca.</p>
+
+        <div class="security-section">
+          <h3>Keamanan</h3>
+          <p class="appearance-hint">Ubah kata sandi untuk membuka data di perangkat ini.</p>
+          <button type="button" id="changePasswordButton" class="btn security-btn">Ubah kata sandi</button>
+        </div>
       </div>
     </div>
     <span class="scroll-progress" id="scrollProgress" aria-hidden="true"></span>
@@ -320,6 +326,41 @@
       <div class="sheet-actions">
         <button type="button" id="deleteButton" class="btn danger" hidden>Hapus</button>
         <button type="submit" id="saveButton" class="btn primary">Simpan</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="passwordDialog" class="sheet glass" aria-labelledby="passwordDialogTitle" hidden>
+    <form id="passwordForm" novalidate>
+      <div class="sheet-head">
+        <h2 id="passwordDialogTitle">Ubah Kata Sandi</h2>
+        <button type="button" id="closePasswordDialog" class="icon-btn" aria-label="Tutup" title="Tutup">×</button>
+      </div>
+
+      <p class="password-note">Masukkan kata sandi lama untuk membuka data, lalu tentukan kata sandi baru. Perubahan ini berlaku di perangkat ini.</p>
+
+      <div class="field">
+        <label class="field-label" for="currentPassphrase">Kata sandi lama</label>
+        <input id="currentPassphrase" name="current-passphrase" type="password" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+      </div>
+
+      <div class="field">
+        <label class="field-label" for="newPassphrase">Kata sandi baru</label>
+        <input id="newPassphrase" name="new-passphrase" type="password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+        <span class="field-hint">Minimal 8 karakter; huruf besar/kecil dan spasi diabaikan.</span>
+      </div>
+
+      <div class="field">
+        <label class="field-label" for="confirmPassphrase">Ulangi kata sandi baru</label>
+        <input id="confirmPassphrase" name="confirm-passphrase" type="password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+      </div>
+
+      <p id="passwordError" class="form-error" role="alert" hidden></p>
+      <p id="passwordSuccess" class="form-success" role="status" hidden></p>
+
+      <div class="sheet-actions">
+        <button type="button" id="cancelPasswordChange" class="btn">Batal</button>
+        <button type="submit" id="savePasswordButton" class="btn primary">Simpan kata sandi</button>
       </div>
     </form>
   </dialog>
