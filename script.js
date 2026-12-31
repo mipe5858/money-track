@@ -328,12 +328,32 @@ function setupReveals() {
 
 function setupTilt() {
   for (const card of document.querySelectorAll('[data-tilt]')) {
+    if (card.classList.contains('transactions-panel')) continue;
     const strength = Number(card.dataset.tiltStrength) || 4;
+    let frame = 0;
+    let pending = null;
 
     const resetTilt = () => {
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+      pending = null;
       card.classList.remove('is-tilting');
       card.style.setProperty('--rx', '0deg');
       card.style.setProperty('--ry', '0deg');
+    };
+
+    const applyTilt = () => {
+      frame = 0;
+      if (!pending) return;
+      const { x, y } = pending;
+      pending = null;
+      card.classList.add('is-tilting');
+      card.style.setProperty('--rx', `${((0.5 - y) * strength).toFixed(2)}deg`);
+      card.style.setProperty('--ry', `${((x - 0.5) * strength * 1.35).toFixed(2)}deg`);
+      card.style.setProperty('--gx', `${(x * 100).toFixed(1)}%`);
+      card.style.setProperty('--gy', `${(y * 100).toFixed(1)}%`);
     };
 
     card.addEventListener('pointermove', (event) => {
@@ -344,25 +364,33 @@ function setupTilt() {
       }
       const rect = card.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
-      const x = (event.clientX - rect.left) / rect.width;
-      const y = (event.clientY - rect.top) / rect.height;
-      card.classList.add('is-tilting');
-      card.style.setProperty('--rx', `${((0.5 - y) * strength).toFixed(2)}deg`);
-      card.style.setProperty('--ry', `${((x - 0.5) * strength * 1.35).toFixed(2)}deg`);
-      card.style.setProperty('--gx', `${(x * 100).toFixed(1)}%`);
-      card.style.setProperty('--gy', `${(y * 100).toFixed(1)}%`);
+      pending = {
+        x: (event.clientX - rect.left) / rect.width,
+        y: (event.clientY - rect.top) / rect.height,
+      };
+      if (!frame) frame = requestAnimationFrame(applyTilt);
     });
 
     card.addEventListener('pointerleave', resetTilt);
     card.addEventListener('pointercancel', resetTilt);
   }
 
+  let pointerFrame = 0;
+  let pointerX = 0;
+  let pointerY = 0;
+  const applyPointer = () => {
+    pointerFrame = 0;
+    document.documentElement.style.setProperty('--pointer-x', pointerX);
+    document.documentElement.style.setProperty('--pointer-y', pointerY);
+  };
+
   window.addEventListener(
     'pointermove',
     (event) => {
       if (!finePointer.matches || reducedMotion.matches || event.pointerType === 'touch') return;
-      document.documentElement.style.setProperty('--pointer-x', ((event.clientX / window.innerWidth) - 0.5).toFixed(3));
-      document.documentElement.style.setProperty('--pointer-y', ((event.clientY / window.innerHeight) - 0.5).toFixed(3));
+      pointerX = ((event.clientX / window.innerWidth) - 0.5).toFixed(3);
+      pointerY = ((event.clientY / window.innerHeight) - 0.5).toFixed(3);
+      if (!pointerFrame) pointerFrame = requestAnimationFrame(applyPointer);
     },
     { passive: true },
   );
