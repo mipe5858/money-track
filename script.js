@@ -855,6 +855,14 @@ async function syncPushNow() {
           vault,
         });
       } catch (error) {
+        if (error.code === 'auth' && usePendingAuth) {
+          const current = readSyncMeta();
+          if (current.pendingOldAuth) {
+            current.pendingOldAuth = '';
+            writeSyncMeta(current);
+            continue;
+          }
+        }
         if (error.code === 'conflict' && error.payload && error.payload.vault && !usePendingAuth && attempt < 2) {
           const remote = await decryptVaultData(error.payload.vault, passphrase);
           const merged = mergeVaultData(transactions, meta.deleted, remote.transactions, remote.deleted);
