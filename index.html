@@ -62,7 +62,9 @@
         </div>
       </div>
       <p id="lockError" class="form-error" role="alert" hidden></p>
+      <p id="lockNotice" class="form-success" role="status" hidden></p>
       <button type="submit" id="unlockButton" class="btn primary lock-submit">Buka</button>
+      <button type="button" id="forgotPasswordButton" class="link-btn lock-forgot">Lupa kata sandi?</button>
       <p class="lock-foot">Data transaksi di situs ini terenkripsi dan hanya terbuka dengan kata sandi.</p>
     </form>
   </section>
@@ -327,6 +329,50 @@
         <button type="button" id="deleteButton" class="btn danger" hidden>Hapus</button>
         <button type="submit" id="saveButton" class="btn primary">Simpan</button>
       </div>
+    </form>
+  </dialog>
+
+  <dialog id="resetDialog" class="sheet glass" aria-labelledby="resetDialogTitle">
+    <form id="resetForm" novalidate>
+      <div class="sheet-head">
+        <h2 id="resetDialogTitle">Reset Total</h2>
+        <button type="button" id="closeResetDialog" class="icon-btn" aria-label="Tutup" title="Tutup">×</button>
+      </div>
+
+      <p class="password-note">Masukkan email pemilik situs. Kami akan mengirim kode 6 angka lewat Gmail. Setelah kode benar, semua transaksi di perangkat ini akan dihapus dan kamu bisa membuat kata sandi baru.</p>
+
+      <div class="field">
+        <label class="field-label" for="resetEmail">Email</label>
+        <input id="resetEmail" name="reset-email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="nama@gmail.com" required>
+      </div>
+
+      <div id="resetCodeSection" hidden>
+        <div class="field">
+          <label class="field-label" for="resetCode">Kode dari email</label>
+          <input id="resetCode" name="reset-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 angka" required>
+          <span class="field-hint">Kode berlaku 10 menit. Periksa juga folder Spam.</span>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="resetNewPassphrase">Kata sandi baru</label>
+          <input id="resetNewPassphrase" name="reset-new-passphrase" type="password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+          <span class="field-hint">Minimal 8 karakter; huruf besar/kecil dan spasi diabaikan.</span>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="resetConfirmPassphrase">Ulangi kata sandi baru</label>
+          <input id="resetConfirmPassphrase" name="reset-confirm-passphrase" type="password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+        </div>
+      </div>
+
+      <p id="resetError" class="form-error" role="alert" hidden></p>
+      <p id="resetSuccess" class="form-success" role="status" hidden></p>
+
+      <div class="sheet-actions">
+        <button type="button" id="cancelReset" class="btn">Batal</button>
+        <button type="submit" id="resetSubmitButton" class="btn primary">Kirim kode</button>
+      </div>
+      <button type="button" id="resendResetCodeButton" class="link-btn reset-resend" hidden>Kirim ulang kode</button>
     </form>
   </dialog>
 

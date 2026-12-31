@@ -5,6 +5,7 @@ const LEGACY_STORAGE_KEY = 'money-track-transactions-v1';
 const APPEARANCE_KEY = 'money-track-appearance-v1';
 const LOCAL_VAULT_KEY = 'money-track-vault-v1';
 const VAULT_ITERATIONS = 600000;
+const RESET_ENDPOINT = 'https://script.google.com/macros/s/AKfycbysqU9BVnK3br-qtdjq3CvNnoKCp6kP2KXQY6YyxCvou6nP-2oWBRbb3ZfS0gnXSolCiA/exec';
 
 const CATEGORIES = {
   expense: [
@@ -98,6 +99,8 @@ const els = {
   passphraseInput: document.getElementById('passphraseInput'),
   togglePassphrase: document.getElementById('togglePassphrase'),
   lockError: document.getElementById('lockError'),
+  lockNotice: document.getElementById('lockNotice'),
+  forgotPasswordButton: document.getElementById('forgotPasswordButton'),
   unlockButton: document.getElementById('unlockButton'),
   lockButton: document.getElementById('lockButton'),
   themeToggle: document.getElementById('themeToggle'),
@@ -119,6 +122,19 @@ const els = {
   passwordError: document.getElementById('passwordError'),
   passwordSuccess: document.getElementById('passwordSuccess'),
   savePasswordButton: document.getElementById('savePasswordButton'),
+  resetDialog: document.getElementById('resetDialog'),
+  resetForm: document.getElementById('resetForm'),
+  closeResetDialog: document.getElementById('closeResetDialog'),
+  cancelReset: document.getElementById('cancelReset'),
+  resetEmail: document.getElementById('resetEmail'),
+  resetCodeSection: document.getElementById('resetCodeSection'),
+  resetCode: document.getElementById('resetCode'),
+  resetNewPassphrase: document.getElementById('resetNewPassphrase'),
+  resetConfirmPassphrase: document.getElementById('resetConfirmPassphrase'),
+  resetError: document.getElementById('resetError'),
+  resetSuccess: document.getElementById('resetSuccess'),
+  resetSubmitButton: document.getElementById('resetSubmitButton'),
+  resendResetCodeButton: document.getElementById('resendResetCodeButton'),
 };
 
 const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
@@ -565,6 +581,10 @@ function writeLocalVault(vault) {
 function clearLockError() {
   els.lockError.textContent = '';
   els.lockError.hidden = true;
+  if (els.lockNotice) {
+    els.lockNotice.textContent = '';
+    els.lockNotice.hidden = true;
+  }
 }
 
 function showLockError(message) {
@@ -649,6 +669,186 @@ function setupLockScreen() {
 
   els.lockButton.addEventListener('click', () => {
     window.location.reload();
+  });
+}
+
+let resetBusy = false;
+
+function clearResetMessages() {
+  els.resetError.textContent = '';
+  els.resetError.hidden = true;
+  els.resetSuccess.textContent = '';
+  els.resetSuccess.hidden = true;
+}
+
+function showResetError(message) {
+  els.resetSuccess.hidden = true;
+  els.resetError.textContent = message;
+  els.resetError.hidden = false;
+}
+
+function showResetSuccess(message) {
+  els.resetError.hidden = true;
+  els.resetSuccess.textContent = message;
+  els.resetSuccess.hidden = false;
+}
+
+function resetSubmitLabel() {
+  return els.resetCodeSection.hidden ? 'Kirim kode' : 'Reset total';
+}
+
+function setResetBusy(busy, label) {
+  resetBusy = busy;
+  els.resetSubmitButton.disabled = busy;
+  els.resendResetCodeButton.disabled = busy;
+  els.resetSubmitButton.textContent = busy ? label || 'Memproses...' : resetSubmitLabel();
+}
+
+function resetResetDialog() {
+  clearResetMessages();
+  els.resetCodeSection.hidden = true;
+  els.resendResetCodeButton.hidden = true;
+  els.resetCode.value = '';
+  els.resetNewPassphrase.value = '';
+  els.resetConfirmPassphrase.value = '';
+  setResetBusy(false);
+}
+
+function openResetDialog() {
+  clearLockError();
+  resetResetDialog();
+  els.resetDialog.showModal();
+  els.resetEmail.focus();
+}
+
+function closeResetDialog() {
+  if (els.resetDialog.open) els.resetDialog.close();
+}
+
+async function postResetAction(action, payload) {
+  if (!RESET_ENDPOINT) {
+    throw new Error('Fitur reset lewat email belum diatur.');
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20000);
+  let response;
+  try {
+    response = await fetch(RESET_ENDPOINT, {
+      method: 'POST',
+      body: JSON.stringify({ action, ...payload }),
+      signal: controller.signal,
+      redirect: 'follow',
+    });
+  } catch (error) {
+    if (error && error.name === 'AbortError') {
+      throw new Error('Koneksi terlalu lama. Coba lagi.');
+    }
+    throw new Error('Tidak dapat terhubung ke layanan email. Periksa koneksi lalu coba lagi.');
+  } finally {
+    clearTimeout(timer);
+  }
+
+  let data;
+  try {
+    data = JSON.parse(await response.text());
+  } catch {
+    throw new Error('Layanan email mengirim jawaban yang tidak bisa dibaca.');
+  }
+  if (!response.ok || !data || !data.ok) {
+    throw new Error((data && data.error) || 'Permintaan gagal. Coba lagi.');
+  }
+  return data;
+}
+
+async function requestResetCode() {
+  clearResetMessages();
+  const email = els.resetEmail.value.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    showResetError('Masukkan alamat email yang benar.');
+    els.resetEmail.focus();
+    return;
+  }
+
+  setResetBusy(true, 'Mengirim...');
+  try {
+    await postResetAction('requestReset', { email });
+    els.resetCodeSection.hidden = false;
+    els.resendResetCodeButton.hidden = false;
+    showResetSuccess(`Kode sudah dikirim ke ${email}. Periksa kotak masuk atau folder Spam.`);
+    setResetBusy(false);
+    els.resetCode.focus();
+  } catch (error) {
+    showResetError(error.message);
+    setResetBusy(false);
+  }
+}
+
+async function handleResetSubmit(event) {
+  event.preventDefault();
+  if (resetBusy) return;
+  clearResetMessages();
+
+  if (els.resetCodeSection.hidden) {
+    await requestResetCode();
+    return;
+  }
+
+  const email = els.resetEmail.value.trim().toLowerCase();
+  const code = els.resetCode.value.trim();
+  const newPassphrase = normalizePassphrase(els.resetNewPassphrase.value);
+  const confirmPassphrase = normalizePassphrase(els.resetConfirmPassphrase.value);
+
+  if (!/^\d{6}$/.test(code)) {
+    showResetError('Kode harus 6 angka.');
+    els.resetCode.focus();
+    return;
+  }
+  if (newPassphrase.length < 8) {
+    showResetError('Kata sandi baru minimal 8 karakter.');
+    els.resetNewPassphrase.focus();
+    return;
+  }
+  if (newPassphrase !== confirmPassphrase) {
+    showResetError('Kata sandi baru dan ulangannya tidak sama.');
+    els.resetConfirmPassphrase.focus();
+    return;
+  }
+
+  setResetBusy(true, 'Memproses...');
+  try {
+    const newVault = await encryptVault([], newPassphrase);
+    await postResetAction('verifyReset', { email, code });
+    if (!writeLocalVault(newVault)) {
+      throw new Error('Penyimpanan perangkat tidak tersedia. Reset tidak disimpan.');
+    }
+    transactions = [];
+    saveTransactions();
+    closeResetDialog();
+    els.passphraseInput.value = '';
+    els.passphraseInput.focus();
+    els.lockNotice.textContent = 'Reset selesai. Semua data di perangkat ini sudah dihapus. Buka dengan kata sandi baru.';
+    els.lockNotice.hidden = false;
+  } catch (error) {
+    showResetError(error.message || 'Reset gagal. Coba lagi.');
+    setResetBusy(false);
+  }
+}
+
+async function handleResendResetCode() {
+  if (resetBusy) return;
+  await requestResetCode();
+}
+
+function setupResetDialog() {
+  els.forgotPasswordButton.addEventListener('click', openResetDialog);
+  els.resetForm.addEventListener('submit', handleResetSubmit);
+  els.closeResetDialog.addEventListener('click', closeResetDialog);
+  els.cancelReset.addEventListener('click', closeResetDialog);
+  els.resendResetCodeButton.addEventListener('click', handleResendResetCode);
+  els.resetDialog.addEventListener('close', resetResetDialog);
+  els.resetDialog.addEventListener('click', (event) => {
+    if (event.target === els.resetDialog) closeResetDialog();
   });
 }
 
@@ -1549,4 +1749,5 @@ els.deleteButton.addEventListener('click', () => {
 
 setupAppearance();
 setupLockScreen();
+setupResetDialog();
 setupPasswordDialog();

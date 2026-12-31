@@ -693,6 +693,52 @@ h1 {
   color: var(--income);
 }
 
+.link-btn {
+  align-self: center;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background 0.2s ease, transform 0.2s ease;
+}
+
+.link-btn:hover {
+  background: var(--accent-soft);
+}
+
+.link-btn:active {
+  transform: scale(0.96);
+}
+
+.link-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.lock-forgot {
+  margin-top: 4px;
+}
+
+.lock-card .form-success {
+  margin-top: 10px;
+}
+
+#resetCodeSection:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.reset-resend {
+  margin-top: -4px;
+}
+
 .icon-btn {
   width: 34px;
   height: 34px;
