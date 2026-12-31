@@ -661,6 +661,50 @@ h1 {
   color: var(--text);
 }
 
+.pairing-code-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 11px;
+  border: 1px solid var(--glass-border-soft);
+  border-radius: 14px;
+  background: rgb(var(--glass-rgb) / var(--input-alpha));
+}
+
+.pairing-code-box[hidden] {
+  display: none;
+}
+
+.pairing-code-box .btn {
+  margin-top: 0;
+  font-size: 0.8rem;
+  padding: 9px 12px;
+}
+
+.pairing-code-value {
+  display: block;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--soft-fill);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.74rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+#pairPasswordFields {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+#pairPasswordFields[hidden] {
+  display: none;
+}
+
 .password-note {
   font-size: 0.8rem;
   line-height: 1.5;

@@ -117,6 +117,31 @@ const els = {
   changePasswordButton: document.getElementById('changePasswordButton'),
   syncStatus: document.getElementById('syncStatus'),
   syncNowButton: document.getElementById('syncNowButton'),
+  mergeOldSyncButton: document.getElementById('mergeOldSyncButton'),
+  connectDeviceButton: document.getElementById('connectDeviceButton'),
+  showPairingButton: document.getElementById('showPairingButton'),
+  pairingCodeBox: document.getElementById('pairingCodeBox'),
+  pairingCodeValue: document.getElementById('pairingCodeValue'),
+  copyPairingCode: document.getElementById('copyPairingCode'),
+  mergeSyncDialog: document.getElementById('mergeSyncDialog'),
+  mergeSyncForm: document.getElementById('mergeSyncForm'),
+  closeMergeSyncDialog: document.getElementById('closeMergeSyncDialog'),
+  cancelMergeSync: document.getElementById('cancelMergeSync'),
+  oldSyncPassphrase: document.getElementById('oldSyncPassphrase'),
+  mergeSyncError: document.getElementById('mergeSyncError'),
+  mergeSyncSubmitButton: document.getElementById('mergeSyncSubmitButton'),
+  pairSyncDialog: document.getElementById('pairSyncDialog'),
+  pairSyncForm: document.getElementById('pairSyncForm'),
+  closePairSyncDialog: document.getElementById('closePairSyncDialog'),
+  cancelPairSync: document.getElementById('cancelPairSync'),
+  pairSyncNote: document.getElementById('pairSyncNote'),
+  pairPasswordFields: document.getElementById('pairPasswordFields'),
+  pairNewPassphrase: document.getElementById('pairNewPassphrase'),
+  pairConfirmPassphrase: document.getElementById('pairConfirmPassphrase'),
+  pairingCodeInput: document.getElementById('pairingCodeInput'),
+  pairSyncError: document.getElementById('pairSyncError'),
+  pairSyncSubmitButton: document.getElementById('pairSyncSubmitButton'),
+  linkDeviceButton: document.getElementById('linkDeviceButton'),
   passwordDialog: document.getElementById('passwordDialog'),
   passwordForm: document.getElementById('passwordForm'),
   closePasswordDialog: document.getElementById('closePasswordDialog'),
@@ -163,6 +188,7 @@ const state = {
 let transactions = [];
 let appStarted = false;
 let sessionPassphrase = '';
+let sessionSyncKey = '';
 let sessionSyncAuth = '';
 let syncBusy = false;
 let syncQueuePush = false;
@@ -263,6 +289,7 @@ function setupAppearance() {
 
   els.appearanceButton.addEventListener('click', (event) => {
     event.stopPropagation();
+    updateSyncConnectionUi();
     toggleAppearancePanel();
   });
 
@@ -665,6 +692,7 @@ async function decryptVaultData(vault, passphrase) {
     return {
       transactions: parsed.map(normalizeTransaction).filter(isTransaction),
       deleted: {},
+      syncKey: '',
     };
   }
   if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.transactions)) {
@@ -673,6 +701,7 @@ async function decryptVaultData(vault, passphrase) {
   return {
     transactions: parsed.transactions.map(normalizeTransaction).filter(isTransaction),
     deleted: normalizeDeletedMap(parsed.deleted),
+    syncKey: typeof parsed.syncKey === 'string' ? parsed.syncKey : '',
   };
 }
 
@@ -843,9 +872,9 @@ async function syncPushNow() {
       const changeVersion = localChangeVersion;
       const payloadTransactions = transactions.map((tx) => ({ ...tx }));
       const payloadDeleted = { ...meta.deleted };
-      const passphrase = sessionPassphrase;
+      const syncSecret = sessionSyncKey || sessionPassphrase;
       const usePendingAuth = Boolean(meta.pendingOldAuth);
-      const vault = await encryptVault({ transactions: payloadTransactions, deleted: payloadDeleted }, passphrase);
+      const vault = await encryptVault({ transactions: payloadTransactions, deleted: payloadDeleted }, syncSecret);
       let data;
       try {
         data = await postSyncAction('syncPush', {
@@ -864,7 +893,7 @@ async function syncPushNow() {
           }
         }
         if (error.code === 'conflict' && error.payload && error.payload.vault && !usePendingAuth && attempt < 2) {
-          const remote = await decryptVaultData(error.payload.vault, passphrase);
+          const remote = await decryptVaultData(error.payload.vault, syncSecret);
           const merged = mergeVaultData(transactions, meta.deleted, remote.transactions, remote.deleted);
           transactions = merged.transactions;
           persistTransactions();
@@ -890,7 +919,15 @@ async function syncPushNow() {
         deleted: changedMeanwhile ? currentMeta.deleted : payloadDeleted,
         pendingOldAuth: '',
       };
-      writeLocalVault(vault);
+      const localVault = await encryptVault(
+        {
+          transactions: payloadTransactions,
+          deleted: payloadDeleted,
+          syncKey: sessionSyncKey || sessionPassphrase,
+        },
+        sessionPassphrase,
+      );
+      writeLocalVault(localVault);
       writeSyncMeta(nextMeta);
       if (changedMeanwhile) syncQueuePush = true;
       else setSyncStatus('synced');
@@ -918,7 +955,7 @@ async function syncPushNow() {
 
 async function syncPullNow() {
   if (!appStarted || !sessionPassphrase || !sessionSyncAuth) return;
-  if (els.dialog.open || els.passwordDialog.open || els.resetDialog.open) return;
+  if (els.dialog.open || els.passwordDialog.open || els.resetDialog.open || els.mergeSyncDialog.open || els.pairSyncDialog.open) return;
   if (syncBusy) {
     syncQueuePull = true;
     return;
@@ -942,7 +979,8 @@ async function syncPullNow() {
         const remoteRevision = Number(data.revision) || 0;
         const meta = readSyncMeta();
         if (remoteRevision > meta.revision) {
-          const remote = await decryptVaultData(data.vault, sessionPassphrase);
+          const syncSecret = sessionSyncKey || sessionPassphrase;
+          const remote = await decryptVaultData(data.vault, syncSecret);
           if (meta.dirty || meta.revision === 0) {
             const merged = mergeVaultData(transactions, meta.deleted, remote.transactions, remote.deleted);
             transactions = merged.transactions;
@@ -959,7 +997,15 @@ async function syncPullNow() {
           } else {
             transactions = remote.transactions;
             persistTransactions();
-            writeLocalVault(data.vault);
+            const localVault = await encryptVault(
+              {
+                transactions,
+                deleted: remote.deleted,
+                syncKey: syncSecret,
+              },
+              sessionPassphrase,
+            );
+            writeLocalVault(localVault);
             writeSyncMeta({
               revision: remoteRevision,
               updatedAt: Number(data.updatedAt) || 0,
@@ -1010,7 +1056,7 @@ function scheduleSyncCheck(delay = 300) {
   syncCheckTimer = setTimeout(() => {
     syncCheckTimer = 0;
     if (document.hidden || !appStarted) return;
-    if (els.dialog.open || els.passwordDialog.open || els.resetDialog.open) return;
+    if (els.dialog.open || els.passwordDialog.open || els.resetDialog.open || els.mergeSyncDialog.open || els.pairSyncDialog.open) return;
     if (readSyncMeta().pendingOldAuth) syncPushNow();
     else syncPullNow();
   }, delay);
@@ -1057,7 +1103,355 @@ async function handleManualSync() {
   }
 }
 
+function generateSyncKey() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return bytesToBase64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function hasSeparateSyncKey() {
+  return Boolean(sessionSyncKey && sessionSyncKey !== sessionPassphrase);
+}
+
+function updateSyncConnectionUi() {
+  if (!els.showPairingButton || !els.pairingCodeBox) return;
+  const separate = hasSeparateSyncKey();
+  if (els.mergeOldSyncButton) els.mergeOldSyncButton.hidden = separate;
+  els.showPairingButton.hidden = !separate;
+  if (!separate) {
+    els.pairingCodeBox.hidden = true;
+    els.pairingCodeValue.textContent = '';
+  }
+  els.showPairingButton.textContent = els.pairingCodeBox.hidden
+    ? 'Tampilkan kode penghubung'
+    : 'Sembunyikan kode penghubung';
+}
+
+function showMergeSyncError(message) {
+  els.mergeSyncError.textContent = message;
+  els.mergeSyncError.hidden = false;
+}
+
+function openMergeSyncDialog() {
+  closeAppearancePanel();
+  els.mergeSyncError.textContent = '';
+  els.mergeSyncError.hidden = true;
+  els.oldSyncPassphrase.value = '';
+  els.mergeSyncDialog.showModal();
+  els.oldSyncPassphrase.focus();
+}
+
+function closeMergeSyncDialog() {
+  els.oldSyncPassphrase.value = '';
+  els.mergeSyncError.textContent = '';
+  els.mergeSyncError.hidden = true;
+  if (els.mergeSyncDialog.open) els.mergeSyncDialog.close();
+}
+
+async function handleMergeOldSync(event) {
+  event.preventDefault();
+  els.mergeSyncError.textContent = '';
+  els.mergeSyncError.hidden = true;
+  if (!sessionPassphrase || !crypto || !crypto.subtle) return;
+  const oldPassphrase = normalizePassphrase(els.oldSyncPassphrase.value);
+  if (!oldPassphrase) {
+    showMergeSyncError('Masukkan kata sandi data lama.');
+    els.oldSyncPassphrase.focus();
+    return;
+  }
+
+  els.mergeSyncSubmitButton.disabled = true;
+  els.mergeSyncSubmitButton.textContent = 'Menggabungkan...';
+  try {
+    const oldAuth = await deriveSyncAuth(oldPassphrase);
+    let remote;
+    try {
+      remote = await postSyncAction('syncPull', { auth: oldAuth });
+    } catch (error) {
+      if (error.code === 'auth' || error.code === 'invalid') {
+        throw new Error('Kata sandi data lama salah.');
+      }
+      throw error;
+    }
+    if (!remote.exists || !remote.vault) {
+      throw new Error('Data lama tidak ditemukan di layanan sinkron.');
+    }
+    let remoteData;
+    try {
+      remoteData = await decryptVaultData(remote.vault, oldPassphrase);
+    } catch {
+      throw new Error('Kata sandi data lama salah.');
+    }
+
+    const meta = readSyncMeta();
+    let merged = mergeVaultData(transactions, meta.deleted, remoteData.transactions, remoteData.deleted);
+    let revision = Number(remote.revision) || 0;
+    const nextSyncKey = generateSyncKey();
+    const nextAuth = await deriveSyncAuth(nextSyncKey);
+    let remoteVault = await encryptVault(
+      { transactions: merged.transactions, deleted: merged.deleted },
+      nextSyncKey,
+    );
+    let pushed = null;
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        pushed = await postSyncAction('syncPush', {
+          auth: oldAuth,
+          newAuth: nextAuth,
+          expectedRevision: revision,
+          vault: remoteVault,
+        });
+        break;
+      } catch (error) {
+        if (
+          error.code === 'conflict' &&
+          error.payload &&
+          error.payload.vault &&
+          attempt < 2
+        ) {
+          let latest;
+          try {
+            latest = await decryptVaultData(error.payload.vault, oldPassphrase);
+          } catch {
+            throw new Error('Data lama berubah di perangkat lain. Coba lagi.');
+          }
+          merged = mergeVaultData(merged.transactions, merged.deleted, latest.transactions, latest.deleted);
+          revision = Number(error.payload.revision) || 0;
+          remoteVault = await encryptVault(
+            { transactions: merged.transactions, deleted: merged.deleted },
+            nextSyncKey,
+          );
+          continue;
+        }
+        throw error;
+      }
+    }
+    if (!pushed) throw new Error('Data lama terus berubah. Coba lagi.');
+
+    transactions = merged.transactions;
+    persistTransactions();
+    sessionSyncKey = nextSyncKey;
+    sessionSyncAuth = nextAuth;
+    const localVault = await encryptVault(
+      { transactions, deleted: merged.deleted, syncKey: nextSyncKey },
+      sessionPassphrase,
+    );
+    if (!writeLocalVault(localVault)) {
+      throw new Error('Penyimpanan perangkat tidak tersedia.');
+    }
+    writeSyncMeta({
+      revision: Number(pushed.revision) || 0,
+      updatedAt: Number(pushed.updatedAt) || 0,
+      lastSyncedAt: Date.now(),
+      dirty: false,
+      deleted: merged.deleted,
+      pendingOldAuth: '',
+    });
+    refreshAfterSyncChange();
+    setSyncStatus('synced', 'Data berhasil digabung. Tampilkan kode penghubung untuk perangkat lain.');
+    closeMergeSyncDialog();
+    updateSyncConnectionUi();
+  } catch (error) {
+    showMergeSyncError(error.message || 'Penggabungan gagal. Coba lagi.');
+  } finally {
+    els.mergeSyncSubmitButton.disabled = false;
+    els.mergeSyncSubmitButton.textContent = 'Gabungkan data';
+  }
+}
+
+function showPairSyncError(message) {
+  els.pairSyncError.textContent = message;
+  els.pairSyncError.hidden = false;
+}
+
+function openPairSyncDialog(fromSettings) {
+  if (fromSettings) closeAppearancePanel();
+  els.pairSyncDialog.dataset.mode = fromSettings ? 'settings' : 'lock';
+  els.pairSyncError.textContent = '';
+  els.pairSyncError.hidden = true;
+  els.pairingCodeInput.value = '';
+  els.pairNewPassphrase.value = '';
+  els.pairConfirmPassphrase.value = '';
+  els.pairPasswordFields.hidden = Boolean(fromSettings);
+  els.pairNewPassphrase.required = !fromSettings;
+  els.pairConfirmPassphrase.required = !fromSettings;
+  els.pairSyncNote.textContent = fromSettings
+    ? 'Masukkan kode penghubung dari perangkat lain. Kata sandi buka perangkat ini tidak berubah dan semua data akan disamakan.'
+    : 'Tentukan kata sandi untuk perangkat ini, lalu masukkan kode penghubung dari perangkat yang sudah memakai data utama. Kata sandi tiap perangkat boleh berbeda.';
+  els.pairSyncSubmitButton.textContent = fromSettings ? 'Hubungkan' : 'Hubungkan perangkat';
+  els.pairSyncDialog.showModal();
+  if (fromSettings) els.pairingCodeInput.focus();
+  else els.pairNewPassphrase.focus();
+}
+
+function closePairSyncDialog() {
+  els.pairingCodeInput.value = '';
+  els.pairNewPassphrase.value = '';
+  els.pairConfirmPassphrase.value = '';
+  els.pairSyncError.textContent = '';
+  els.pairSyncError.hidden = true;
+  if (els.pairSyncDialog.open) els.pairSyncDialog.close();
+}
+
+async function handlePairDevice(event) {
+  event.preventDefault();
+  els.pairSyncError.textContent = '';
+  els.pairSyncError.hidden = true;
+  if (!globalThis.crypto || !crypto.subtle) {
+    showPairSyncError('Fitur ini membutuhkan browser dengan koneksi aman (HTTPS).');
+    return;
+  }
+  const fromSettings = els.pairSyncDialog.dataset.mode === 'settings';
+  const pairingKey = els.pairingCodeInput.value.trim();
+  if (!pairingKey) {
+    showPairSyncError('Masukkan kode penghubung.');
+    els.pairingCodeInput.focus();
+    return;
+  }
+
+  let devicePassphrase = sessionPassphrase;
+  let localData = null;
+  if (!fromSettings) {
+    const passphrase = normalizePassphrase(els.pairNewPassphrase.value);
+    const confirmPassphrase = normalizePassphrase(els.pairConfirmPassphrase.value);
+    if (passphrase.length < 8) {
+      showPairSyncError('Kata sandi perangkat ini minimal 8 karakter.');
+      els.pairNewPassphrase.focus();
+      return;
+    }
+    if (passphrase !== confirmPassphrase) {
+      showPairSyncError('Kata sandi dan ulangannya tidak sama.');
+      els.pairConfirmPassphrase.focus();
+      return;
+    }
+    devicePassphrase = passphrase;
+    const localVault = readLocalVault();
+    if (localVault) {
+      try {
+        localData = await decryptVaultData(localVault, passphrase);
+      } catch {
+        showPairSyncError('Kata sandi perangkat ini tidak cocok dengan data lokal. Gunakan kata sandi lama perangkat ini, lalu ubah setelah terhubung.');
+        els.pairNewPassphrase.focus();
+        return;
+      }
+    }
+  } else {
+    const meta = readSyncMeta();
+    localData = { transactions, deleted: meta.deleted };
+  }
+
+  els.pairSyncSubmitButton.disabled = true;
+  els.pairSyncSubmitButton.textContent = 'Menghubungkan...';
+  try {
+    const auth = await deriveSyncAuth(pairingKey);
+    let remote;
+    try {
+      remote = await postSyncAction('syncPull', { auth }, 12000);
+    } catch (error) {
+      if (error.code === 'auth' || error.code === 'invalid') {
+        throw new Error('Kode penghubung salah atau data utama belum tersedia.');
+      }
+      throw error;
+    }
+    if (!remote.exists || !remote.vault) {
+      throw new Error('Data utama belum tersedia di layanan sinkron.');
+    }
+    let remoteData;
+    try {
+      remoteData = await decryptVaultData(remote.vault, pairingKey);
+    } catch {
+      throw new Error('Kode penghubung tidak cocok dengan data utama.');
+    }
+    const merged = localData
+      ? mergeVaultData(localData.transactions, localData.deleted, remoteData.transactions, remoteData.deleted)
+      : remoteData;
+    const localVault = await encryptVault(
+      { transactions: merged.transactions, deleted: merged.deleted, syncKey: pairingKey },
+      devicePassphrase,
+    );
+    if (!writeLocalVault(localVault)) {
+      throw new Error('Penyimpanan perangkat tidak tersedia.');
+    }
+    const nextAuth = await deriveSyncAuth(pairingKey);
+    const meta = {
+      revision: Number(remote.revision) || 0,
+      updatedAt: Number(remote.updatedAt) || 0,
+      lastSyncedAt: Date.now(),
+      dirty: Boolean(localData),
+      deleted: merged.deleted,
+      pendingOldAuth: '',
+    };
+    transactions = merged.transactions;
+    persistTransactions();
+    writeSyncMeta(meta);
+    sessionPassphrase = devicePassphrase;
+    sessionSyncKey = pairingKey;
+    sessionSyncAuth = nextAuth;
+    closePairSyncDialog();
+    if (!appStarted) {
+      els.passphraseInput.value = '';
+      setPassphraseVisible(false);
+      startApp();
+    } else {
+      refreshAfterSyncChange();
+    }
+    updateSyncConnectionUi();
+    if (localData) {
+      syncPushNow();
+    } else {
+      setSyncStatus('synced');
+    }
+  } catch (error) {
+    showPairSyncError(error.message || 'Gagal menghubungkan perangkat.');
+  } finally {
+    els.pairSyncSubmitButton.disabled = false;
+    els.pairSyncSubmitButton.textContent =
+      els.pairSyncDialog.dataset.mode === 'settings' ? 'Hubungkan' : 'Hubungkan perangkat';
+  }
+}
+
 function setupSync() {
+  if (els.mergeOldSyncButton) els.mergeOldSyncButton.addEventListener('click', openMergeSyncDialog);
+  if (els.connectDeviceButton) els.connectDeviceButton.addEventListener('click', () => openPairSyncDialog(true));
+  if (els.linkDeviceButton) els.linkDeviceButton.addEventListener('click', () => openPairSyncDialog(false));
+  if (els.showPairingButton) {
+    els.showPairingButton.addEventListener('click', () => {
+      if (!hasSeparateSyncKey()) return;
+      els.pairingCodeBox.hidden = !els.pairingCodeBox.hidden;
+      els.pairingCodeValue.textContent = els.pairingCodeBox.hidden ? '' : sessionSyncKey;
+      updateSyncConnectionUi();
+    });
+  }
+  if (els.copyPairingCode) {
+    els.copyPairingCode.addEventListener('click', async () => {
+      if (!hasSeparateSyncKey()) return;
+      try {
+        await navigator.clipboard.writeText(sessionSyncKey);
+        els.copyPairingCode.textContent = 'Kode tersalin';
+      } catch {
+        els.copyPairingCode.textContent = 'Pilih kode lalu salin manual';
+      }
+      setTimeout(() => {
+        els.copyPairingCode.textContent = 'Salin kode';
+      }, 1800);
+    });
+  }
+  if (els.mergeSyncForm) {
+    els.mergeSyncForm.addEventListener('submit', handleMergeOldSync);
+    els.closeMergeSyncDialog.addEventListener('click', closeMergeSyncDialog);
+    els.cancelMergeSync.addEventListener('click', closeMergeSyncDialog);
+    els.mergeSyncDialog.addEventListener('click', (event) => {
+      if (event.target === els.mergeSyncDialog) closeMergeSyncDialog();
+    });
+  }
+  if (els.pairSyncForm) {
+    els.pairSyncForm.addEventListener('submit', handlePairDevice);
+    els.closePairSyncDialog.addEventListener('click', closePairSyncDialog);
+    els.cancelPairSync.addEventListener('click', closePairSyncDialog);
+    els.pairSyncDialog.addEventListener('click', (event) => {
+      if (event.target === els.pairSyncDialog) closePairSyncDialog();
+    });
+  }
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) scheduleSyncCheck(200);
   });
@@ -1114,6 +1508,7 @@ function startApp() {
   handleMenu(els.sourceMenu, state.sources);
   refreshSourceOptions();
   render();
+  updateSyncConnectionUi();
 }
 
 async function handleUnlock(event) {
@@ -1136,16 +1531,17 @@ async function handleUnlock(event) {
   els.unlockButton.textContent = 'Membuka...';
 
   try {
-    const syncAuth = await deriveSyncAuth(passphrase);
     const localVault = readLocalVault();
     let unlockedData = null;
     let remoteInfo = null;
     let remoteBlocked = false;
     let localDecryptFailed = false;
+    let syncSecret = passphrase;
 
     if (localVault) {
       try {
         unlockedData = await decryptVaultData(localVault, passphrase);
+        if (unlockedData.syncKey) syncSecret = unlockedData.syncKey;
       } catch {
         localDecryptFailed = true;
       }
@@ -1153,10 +1549,12 @@ async function handleUnlock(event) {
 
     if (!unlockedData) {
       try {
-        const remote = await postSyncAction('syncPull', { auth: syncAuth }, 8000);
+        const remoteAuth = await deriveSyncAuth(syncSecret);
+        const remote = await postSyncAction('syncPull', { auth: remoteAuth }, 8000);
         if (remote.exists && remote.vault) {
           try {
-            unlockedData = await decryptVaultData(remote.vault, passphrase);
+            unlockedData = await decryptVaultData(remote.vault, syncSecret);
+            if (unlockedData.syncKey) syncSecret = unlockedData.syncKey;
             remoteInfo = remote;
           } catch {
             remoteBlocked = true;
@@ -1171,16 +1569,21 @@ async function handleUnlock(event) {
       if (localVault || localDecryptFailed || remoteBlocked) {
         throw new Error('Kata sandi salah.');
       }
-      unlockedData = { transactions: await decryptSeed(passphrase), deleted: {} };
+      unlockedData = { transactions: await decryptSeed(passphrase), deleted: {}, syncKey: '' };
     }
 
     sessionPassphrase = passphrase;
-    sessionSyncAuth = syncAuth;
+    sessionSyncKey = syncSecret;
+    sessionSyncAuth = await deriveSyncAuth(sessionSyncKey);
 
     if (remoteInfo) {
       transactions = unlockedData.transactions;
       persistTransactions();
-      writeLocalVault(remoteInfo.vault);
+      const localVaultData = await encryptVault(
+        { transactions, deleted: unlockedData.deleted, syncKey: sessionSyncKey },
+        passphrase,
+      );
+      writeLocalVault(localVaultData);
       writeSyncMeta({
         revision: Number(remoteInfo.revision) || 0,
         updatedAt: Number(remoteInfo.updatedAt) || 0,
@@ -1386,6 +1789,7 @@ async function handleResetSubmit(event) {
     transactions = [];
     persistTransactions();
     sessionPassphrase = '';
+    sessionSyncKey = '';
     sessionSyncAuth = '';
     const syncRevision = Number(resetData && resetData.syncRevision) || 0;
     writeSyncMeta({
@@ -1512,6 +1916,26 @@ async function handleChangePassword(event) {
   }
 
   try {
+    if (sessionSyncKey && sessionSyncKey !== sessionPassphrase) {
+      const meta = readSyncMeta();
+      const localVault = await encryptVault(
+        { transactions, deleted: meta.deleted, syncKey: sessionSyncKey },
+        newPassphraseValue,
+      );
+      if (!writeLocalVault(localVault)) {
+        throw new Error('Penyimpanan tidak tersedia.');
+      }
+      sessionPassphrase = newPassphraseValue;
+      saveTransactions({ sync: false });
+      refreshAfterSyncChange();
+      els.currentPassphrase.value = '';
+      els.newPassphrase.value = '';
+      els.confirmPassphrase.value = '';
+      els.passwordSuccess.textContent = 'Kata sandi perangkat ini berhasil diubah. Data utama tidak berubah.';
+      els.passwordSuccess.hidden = false;
+      return;
+    }
+
     const oldAuth = await deriveSyncAuth(currentPassphrase);
     const newAuth = await deriveSyncAuth(newPassphraseValue);
     let meta = readSyncMeta();
@@ -1567,6 +1991,7 @@ async function handleChangePassword(event) {
     }
     writeSyncMeta(meta);
     sessionPassphrase = newPassphraseValue;
+    sessionSyncKey = newPassphraseValue;
     sessionSyncAuth = newAuth;
     localChangeVersion += 1;
     saveTransactions({ sync: false });

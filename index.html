@@ -26,7 +26,7 @@
       root.style.setProperty('--transparency', String(appearance.transparency / 100));
     })();
   </script>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=20261231-3">
 </head>
 <body>
   <div class="ambient" aria-hidden="true">
@@ -65,6 +65,7 @@
       <p id="lockNotice" class="form-success" role="status" hidden></p>
       <button type="submit" id="unlockButton" class="btn primary lock-submit">Buka</button>
       <button type="button" id="forgotPasswordButton" class="link-btn lock-forgot">Lupa kata sandi?</button>
+      <button type="button" id="linkDeviceButton" class="link-btn lock-forgot">Hubungkan perangkat baru dengan kode</button>
       <p class="lock-foot">Data transaksi di situs ini terenkripsi dan hanya terbuka dengan kata sandi.</p>
     </form>
   </section>
@@ -147,6 +148,15 @@
           <h3>Sinkronisasi</h3>
           <p class="appearance-hint" id="syncStatus" role="status">Siap menyinkronkan...</p>
           <button type="button" id="syncNowButton" class="btn security-btn">Sinkronkan sekarang</button>
+          <button type="button" id="mergeOldSyncButton" class="btn security-btn">Gabungkan dengan data lama</button>
+          <button type="button" id="connectDeviceButton" class="btn security-btn">Hubungkan perangkat ini dengan kode</button>
+          <button type="button" id="showPairingButton" class="btn security-btn" hidden>Tampilkan kode penghubung</button>
+          <div id="pairingCodeBox" class="pairing-code-box" hidden>
+            <span class="field-label">Kode penghubung perangkat ini</span>
+            <code id="pairingCodeValue" class="pairing-code-value"></code>
+            <button type="button" id="copyPairingCode" class="btn">Salin kode</button>
+            <span class="field-hint">Masukkan kode ini di perangkat lain. Jangan bagikan ke orang yang tidak Anda percaya.</span>
+          </div>
         </div>
       </div>
     </div>
@@ -417,6 +427,56 @@
     </form>
   </dialog>
 
-  <script src="script.js" type="module"></script>
+
+  <dialog id="mergeSyncDialog" class="sheet glass" aria-labelledby="mergeSyncDialogTitle">
+    <form id="mergeSyncForm" novalidate>
+      <div class="sheet-head">
+        <h2 id="mergeSyncDialogTitle">Gabungkan Data Lama</h2>
+        <button type="button" id="closeMergeSyncDialog" class="icon-btn" aria-label="Tutup" title="Tutup">×</button>
+      </div>
+      <p class="password-note">Masukkan kata sandi lama yang dipakai data di layanan sinkron. Data lama dan data di perangkat ini akan digabung, lalu menjadi satu data utama untuk semua perangkat. Kata sandi buka di perangkat ini tidak berubah.</p>
+      <div class="field">
+        <label class="field-label" for="oldSyncPassphrase">Kata sandi data lama</label>
+        <input id="oldSyncPassphrase" name="old-sync-passphrase" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+      </div>
+      <p id="mergeSyncError" class="form-error" role="alert" hidden></p>
+      <div class="sheet-actions">
+        <button type="button" id="cancelMergeSync" class="btn">Batal</button>
+        <button type="submit" id="mergeSyncSubmitButton" class="btn primary">Gabungkan data</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="pairSyncDialog" class="sheet glass" aria-labelledby="pairSyncDialogTitle">
+    <form id="pairSyncForm" novalidate>
+      <div class="sheet-head">
+        <h2 id="pairSyncDialogTitle">Hubungkan Perangkat</h2>
+        <button type="button" id="closePairSyncDialog" class="icon-btn" aria-label="Tutup" title="Tutup">×</button>
+      </div>
+      <p id="pairSyncNote" class="password-note">Masukkan kode penghubung dari perangkat yang sudah terhubung. Perangkat ini boleh memakai kata sandi buka sendiri dan semua datanya akan sama.</p>
+      <div id="pairPasswordFields">
+        <div class="field">
+          <label class="field-label" for="pairNewPassphrase">Kata sandi untuk perangkat ini</label>
+          <input id="pairNewPassphrase" name="pair-new-passphrase" type="password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+          <span class="field-hint">Minimal 8 karakter; boleh berbeda dari perangkat lain.</span>
+        </div>
+        <div class="field">
+          <label class="field-label" for="pairConfirmPassphrase">Ulangi kata sandi perangkat ini</label>
+          <input id="pairConfirmPassphrase" name="pair-confirm-passphrase" type="password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+        </div>
+      </div>
+      <div class="field">
+        <label class="field-label" for="pairingCodeInput">Kode penghubung</label>
+        <input id="pairingCodeInput" name="pairing-code" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Tempel kode dari perangkat lain" required>
+      </div>
+      <p id="pairSyncError" class="form-error" role="alert" hidden></p>
+      <div class="sheet-actions">
+        <button type="button" id="cancelPairSync" class="btn">Batal</button>
+        <button type="submit" id="pairSyncSubmitButton" class="btn primary">Hubungkan</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="script.js?v=20261231-3" type="module"></script>
 </body>
 </html>
