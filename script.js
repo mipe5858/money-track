@@ -116,6 +116,7 @@ const els = {
   tickerTrack: document.getElementById('tickerTrack'),
   changePasswordButton: document.getElementById('changePasswordButton'),
   syncStatus: document.getElementById('syncStatus'),
+  syncNowButton: document.getElementById('syncNowButton'),
   passwordDialog: document.getElementById('passwordDialog'),
   passwordForm: document.getElementById('passwordForm'),
   closePasswordDialog: document.getElementById('closePasswordDialog'),
@@ -934,7 +935,7 @@ async function syncPullNow() {
         const meta = readSyncMeta();
         if (remoteRevision > meta.revision) {
           const remote = await decryptVaultData(data.vault, sessionPassphrase);
-          if (meta.dirty) {
+          if (meta.dirty || meta.revision === 0) {
             const merged = mergeVaultData(transactions, meta.deleted, remote.transactions, remote.deleted);
             transactions = merged.transactions;
             persistTransactions();
@@ -1007,12 +1008,54 @@ function scheduleSyncCheck(delay = 300) {
   }, delay);
 }
 
+function waitForSyncIdle(timeout = 20000) {
+  return new Promise((resolve) => {
+    const start = Date.now();
+    const check = () => {
+      if ((!syncBusy && !syncQueuePush && !syncQueuePull) || Date.now() - start > timeout) {
+        resolve();
+      } else {
+        setTimeout(check, 100);
+      }
+    };
+    setTimeout(check, 80);
+  });
+}
+
+async function handleManualSync() {
+  if (!appStarted || !sessionPassphrase || !sessionSyncAuth) return;
+  if (els.syncNowButton) {
+    els.syncNowButton.disabled = true;
+    els.syncNowButton.textContent = 'Menyinkronkan...';
+  }
+  setSyncStatus('syncing');
+  try {
+    if (syncPushTimer) {
+      clearTimeout(syncPushTimer);
+      syncPushTimer = 0;
+    }
+    if (syncBusy) {
+      syncQueuePull = true;
+      await waitForSyncIdle();
+    } else {
+      await syncPullNow();
+      await waitForSyncIdle();
+    }
+  } finally {
+    if (els.syncNowButton) {
+      els.syncNowButton.disabled = false;
+      els.syncNowButton.textContent = 'Sinkronkan sekarang';
+    }
+  }
+}
+
 function setupSync() {
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) scheduleSyncCheck(200);
   });
   window.addEventListener('focus', () => scheduleSyncCheck(300));
   window.addEventListener('online', () => scheduleSyncCheck(100));
+  if (els.syncNowButton) els.syncNowButton.addEventListener('click', handleManualSync);
   setInterval(() => {
     if (!document.hidden && appStarted) scheduleSyncCheck(0);
   }, 15000);
