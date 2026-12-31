@@ -645,6 +645,15 @@ h1 {
   border-top: none;
 }
 
+.sync-section .appearance-hint[data-state='auth'],
+.sync-section .appearance-hint[data-state='error'] {
+  color: var(--expense);
+}
+
+.sync-section .appearance-hint[data-state='synced'] {
+  color: var(--income);
+}
+
 .security-btn {
   width: 100%;
   margin-top: 12px;

@@ -4,6 +4,9 @@ const STORAGE_KEY = 'money-track-transactions-v2';
 const LEGACY_STORAGE_KEY = 'money-track-transactions-v1';
 const APPEARANCE_KEY = 'money-track-appearance-v1';
 const LOCAL_VAULT_KEY = 'money-track-vault-v1';
+const SYNC_META_KEY = 'money-track-sync-v1';
+const SYNC_AUTH_SALT = 'money-track-sync-auth-v1';
+const SYNC_AUTH_ITERATIONS = 100000;
 const VAULT_ITERATIONS = 600000;
 const RESET_ENDPOINT = 'https://script.google.com/macros/s/AKfycbysqU9BVnK3br-qtdjq3CvNnoKCp6kP2KXQY6YyxCvou6nP-2oWBRbb3ZfS0gnXSolCiA/exec';
 
@@ -112,6 +115,7 @@ const els = {
   transparencyValue: document.getElementById('transparencyValue'),
   tickerTrack: document.getElementById('tickerTrack'),
   changePasswordButton: document.getElementById('changePasswordButton'),
+  syncStatus: document.getElementById('syncStatus'),
   passwordDialog: document.getElementById('passwordDialog'),
   passwordForm: document.getElementById('passwordForm'),
   closePasswordDialog: document.getElementById('closePasswordDialog'),
@@ -157,6 +161,14 @@ const state = {
 
 let transactions = [];
 let appStarted = false;
+let sessionPassphrase = '';
+let sessionSyncAuth = '';
+let syncBusy = false;
+let syncQueuePush = false;
+let syncQueuePull = false;
+let syncPushTimer = 0;
+let syncCheckTimer = 0;
+let localChangeVersion = 0;
 
 let formType = 'expense';
 let editingId = null;
@@ -482,12 +494,101 @@ function loadTransactions() {
   }
 }
 
-function saveTransactions() {
+function persistTransactions() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(transactions));
   } catch {
     /* penyimpanan tidak tersedia: data tetap ada selama halaman terbuka */
   }
+}
+
+function saveTransactions({ sync = true } = {}) {
+  persistTransactions();
+  if (!sync || !appStarted || !sessionPassphrase || !sessionSyncAuth) return;
+  const meta = readSyncMeta();
+  meta.dirty = true;
+  writeSyncMeta(meta);
+  localChangeVersion += 1;
+  scheduleSyncPush();
+}
+
+function normalizeDeletedMap(value) {
+  const result = {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return result;
+  for (const [id, timestamp] of Object.entries(value)) {
+    const time = Number(timestamp);
+    if (typeof id === 'string' && id && Number.isFinite(time) && time > 0) result[id] = time;
+  }
+  return result;
+}
+
+function emptySyncMeta() {
+  return { revision: 0, updatedAt: 0, lastSyncedAt: 0, dirty: false, deleted: {}, pendingOldAuth: '' };
+}
+
+function readSyncMeta() {
+  const fallback = emptySyncMeta();
+  try {
+    const raw = localStorage.getItem(SYNC_META_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return fallback;
+    const revision = Number(parsed.revision);
+    const updatedAt = Number(parsed.updatedAt);
+    const lastSyncedAt = Number(parsed.lastSyncedAt);
+    return {
+      revision: Number.isInteger(revision) && revision > 0 ? revision : 0,
+      updatedAt: Number.isFinite(updatedAt) && updatedAt > 0 ? updatedAt : 0,
+      lastSyncedAt: Number.isFinite(lastSyncedAt) && lastSyncedAt > 0 ? lastSyncedAt : 0,
+      dirty: parsed.dirty === true,
+      deleted: normalizeDeletedMap(parsed.deleted),
+      pendingOldAuth: typeof parsed.pendingOldAuth === 'string' ? parsed.pendingOldAuth : '',
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+function writeSyncMeta(meta) {
+  try {
+    localStorage.setItem(SYNC_META_KEY, JSON.stringify(meta));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function transactionTimestamp(tx) {
+  const updatedAt = Number(tx && tx.updatedAt);
+  if (Number.isFinite(updatedAt) && updatedAt > 0) return updatedAt;
+  const createdAt = Number(tx && tx.createdAt);
+  if (Number.isFinite(createdAt) && createdAt > 0) return createdAt;
+  return 0;
+}
+
+function mergeVaultData(localTransactions, localDeleted, remoteTransactions, remoteDeleted) {
+  const deleted = normalizeDeletedMap(remoteDeleted);
+  for (const [id, timestamp] of Object.entries(normalizeDeletedMap(localDeleted))) {
+    if (!deleted[id] || timestamp > deleted[id]) deleted[id] = timestamp;
+  }
+
+  const merged = new Map();
+  const consider = (tx, preferNew) => {
+    if (!tx || typeof tx.id !== 'string') return;
+    if (deleted[tx.id] && deleted[tx.id] >= transactionTimestamp(tx)) return;
+    const existing = merged.get(tx.id);
+    if (!existing) {
+      merged.set(tx.id, tx);
+      return;
+    }
+    const oldTime = transactionTimestamp(existing);
+    const newTime = transactionTimestamp(tx);
+    if (newTime > oldTime || (newTime === oldTime && preferNew)) merged.set(tx.id, tx);
+  };
+
+  for (const tx of remoteTransactions) consider(tx, false);
+  for (const tx of localTransactions) consider(tx, true);
+  return { transactions: [...merged.values()], deleted };
 }
 
 function base64ToBytes(value) {
@@ -549,7 +650,7 @@ async function deriveVaultKey(passphrase, salt, iterations) {
   );
 }
 
-async function decryptVault(vault, passphrase) {
+async function decryptVaultData(vault, passphrase) {
   const cleanVault = toDecryptableVault(vault);
   if (!cleanVault) throw new Error('Vault tidak valid.');
   const key = await deriveVaultKey(passphrase, base64ToBytes(cleanVault.salt), cleanVault.iterations);
@@ -559,8 +660,23 @@ async function decryptVault(vault, passphrase) {
     base64ToBytes(cleanVault.ciphertext),
   );
   const parsed = JSON.parse(new TextDecoder().decode(plainBuffer));
-  if (!Array.isArray(parsed)) throw new Error('Data tidak dapat dibaca.');
-  return parsed.map(normalizeTransaction).filter(isTransaction);
+  if (Array.isArray(parsed)) {
+    return {
+      transactions: parsed.map(normalizeTransaction).filter(isTransaction),
+      deleted: {},
+    };
+  }
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.transactions)) {
+    throw new Error('Data tidak dapat dibaca.');
+  }
+  return {
+    transactions: parsed.transactions.map(normalizeTransaction).filter(isTransaction),
+    deleted: normalizeDeletedMap(parsed.deleted),
+  };
+}
+
+async function decryptVault(vault, passphrase) {
+  return (await decryptVaultData(vault, passphrase)).transactions;
 }
 
 async function encryptVault(data, passphrase) {
@@ -604,6 +720,308 @@ function writeLocalVault(vault) {
   } catch {
     return false;
   }
+}
+
+async function deriveSyncAuth(passphrase) {
+  const encoder = new TextEncoder();
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(passphrase),
+    'PBKDF2',
+    false,
+    ['deriveBits'],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: encoder.encode(SYNC_AUTH_SALT),
+      iterations: SYNC_AUTH_ITERATIONS,
+      hash: 'SHA-256',
+    },
+    keyMaterial,
+    256,
+  );
+  return bytesToBase64(new Uint8Array(bits));
+}
+
+async function postSyncAction(action, payload, timeoutMs = 12000) {
+  if (!RESET_ENDPOINT) {
+    const error = new Error('Layanan sinkron belum diatur.');
+    error.code = 'unsupported';
+    throw error;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let response;
+  try {
+    response = await fetch(RESET_ENDPOINT, {
+      method: 'POST',
+      body: JSON.stringify({ action, ...payload }),
+      signal: controller.signal,
+      redirect: 'follow',
+    });
+  } catch {
+    const error = new Error('Tidak dapat terhubung ke layanan sinkron.');
+    error.code = 'network';
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+
+  let data;
+  try {
+    data = JSON.parse(await response.text());
+  } catch {
+    const error = new Error('Jawaban layanan sinkron tidak bisa dibaca.');
+    error.code = response.ok ? 'server' : 'unsupported';
+    throw error;
+  }
+  if (!response.ok || !data || !data.ok) {
+    const message = (data && data.error) || 'Permintaan sinkron gagal.';
+    const error = new Error(message);
+    error.code = (data && data.code) || (message === 'Permintaan tidak dikenal.' ? 'unsupported' : 'server');
+    error.payload = data || null;
+    throw error;
+  }
+  return data;
+}
+
+function setSyncStatus(kind, text) {
+  if (!els.syncStatus) return;
+  const labels = {
+    syncing: 'Menyinkronkan perubahan...',
+    synced: 'Semua perubahan sudah tersinkron.',
+    local: 'Tersimpan di perangkat ini. Sinkron akan dicoba lagi saat tersambung.',
+    auth: 'Sinkron terhenti: kata sandi di perangkat lain sudah berubah.',
+    unsupported: 'Sinkron antar perangkat belum aktif. Layanan Google Apps Script perlu diperbarui.',
+    error: 'Belum tersinkron. Akan dicoba lagi.',
+  };
+  els.syncStatus.textContent = text || labels[kind] || labels.error;
+  els.syncStatus.dataset.state = kind;
+}
+
+function handleSyncError(error) {
+  if (!error) {
+    setSyncStatus('error');
+    return;
+  }
+  if (error.code === 'auth') {
+    setSyncStatus('auth');
+  } else if (error.code === 'unsupported') {
+    setSyncStatus('unsupported');
+  } else if (error.code === 'network') {
+    setSyncStatus('local');
+  } else {
+    setSyncStatus('error', error.message || 'Belum tersinkron. Akan dicoba lagi.');
+  }
+}
+
+function refreshAfterSyncChange() {
+  if (!appStarted) return;
+  refreshSourceOptions();
+  render();
+}
+
+async function syncPushNow() {
+  if (!appStarted || !sessionPassphrase || !sessionSyncAuth) return;
+  if (syncBusy) {
+    syncQueuePush = true;
+    return;
+  }
+  if (syncPushTimer) {
+    clearTimeout(syncPushTimer);
+    syncPushTimer = 0;
+  }
+
+  syncBusy = true;
+  setSyncStatus('syncing');
+  let finished = false;
+  try {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const meta = readSyncMeta();
+      const changeVersion = localChangeVersion;
+      const payloadTransactions = transactions.map((tx) => ({ ...tx }));
+      const payloadDeleted = { ...meta.deleted };
+      const passphrase = sessionPassphrase;
+      const usePendingAuth = Boolean(meta.pendingOldAuth);
+      const vault = await encryptVault({ transactions: payloadTransactions, deleted: payloadDeleted }, passphrase);
+      let data;
+      try {
+        data = await postSyncAction('syncPush', {
+          auth: usePendingAuth ? meta.pendingOldAuth : sessionSyncAuth,
+          newAuth: usePendingAuth ? sessionSyncAuth : undefined,
+          expectedRevision: meta.revision,
+          vault,
+        });
+      } catch (error) {
+        if (error.code === 'conflict' && error.payload && error.payload.vault && !usePendingAuth && attempt < 2) {
+          const remote = await decryptVaultData(error.payload.vault, passphrase);
+          const merged = mergeVaultData(transactions, meta.deleted, remote.transactions, remote.deleted);
+          transactions = merged.transactions;
+          persistTransactions();
+          const current = readSyncMeta();
+          current.revision = Number(error.payload.revision) || 0;
+          current.updatedAt = Number(error.payload.updatedAt) || 0;
+          current.dirty = true;
+          current.deleted = merged.deleted;
+          writeSyncMeta(current);
+          refreshAfterSyncChange();
+          continue;
+        }
+        throw error;
+      }
+
+      const currentMeta = readSyncMeta();
+      const changedMeanwhile = localChangeVersion !== changeVersion;
+      const nextMeta = {
+        revision: Number(data.revision) || 0,
+        updatedAt: Number(data.updatedAt) || 0,
+        lastSyncedAt: Date.now(),
+        dirty: changedMeanwhile,
+        deleted: changedMeanwhile ? currentMeta.deleted : payloadDeleted,
+        pendingOldAuth: '',
+      };
+      writeLocalVault(vault);
+      writeSyncMeta(nextMeta);
+      if (changedMeanwhile) syncQueuePush = true;
+      else setSyncStatus('synced');
+      finished = true;
+      break;
+    }
+    if (!finished) {
+      const error = new Error('Sinkron gagal karena data terus berubah. Coba lagi.');
+      error.code = 'conflict';
+      throw error;
+    }
+  } catch (error) {
+    handleSyncError(error);
+  } finally {
+    syncBusy = false;
+    if (syncQueuePush) {
+      syncQueuePush = false;
+      syncPushNow();
+    } else if (syncQueuePull) {
+      syncQueuePull = false;
+      syncPullNow();
+    }
+  }
+}
+
+async function syncPullNow() {
+  if (!appStarted || !sessionPassphrase || !sessionSyncAuth) return;
+  if (els.dialog.open || els.passwordDialog.open || els.resetDialog.open) return;
+  if (syncBusy) {
+    syncQueuePull = true;
+    return;
+  }
+  if (syncCheckTimer) {
+    clearTimeout(syncCheckTimer);
+    syncCheckTimer = 0;
+  }
+
+  syncBusy = true;
+  let shouldPush = false;
+  try {
+    const metaBefore = readSyncMeta();
+    if (metaBefore.pendingOldAuth) {
+      shouldPush = true;
+    } else {
+      const data = await postSyncAction('syncPull', { auth: sessionSyncAuth });
+      if (!data.exists) {
+        shouldPush = true;
+      } else {
+        const remoteRevision = Number(data.revision) || 0;
+        const meta = readSyncMeta();
+        if (remoteRevision > meta.revision) {
+          const remote = await decryptVaultData(data.vault, sessionPassphrase);
+          if (meta.dirty) {
+            const merged = mergeVaultData(transactions, meta.deleted, remote.transactions, remote.deleted);
+            transactions = merged.transactions;
+            persistTransactions();
+            writeSyncMeta({
+              ...meta,
+              revision: remoteRevision,
+              updatedAt: Number(data.updatedAt) || 0,
+              dirty: true,
+              deleted: merged.deleted,
+            });
+            refreshAfterSyncChange();
+            shouldPush = true;
+          } else {
+            transactions = remote.transactions;
+            persistTransactions();
+            writeLocalVault(data.vault);
+            writeSyncMeta({
+              revision: remoteRevision,
+              updatedAt: Number(data.updatedAt) || 0,
+              lastSyncedAt: Date.now(),
+              dirty: false,
+              deleted: remote.deleted,
+              pendingOldAuth: '',
+            });
+            refreshAfterSyncChange();
+            setSyncStatus('synced');
+          }
+        } else if (meta.dirty || remoteRevision < meta.revision) {
+          shouldPush = true;
+        } else {
+          setSyncStatus('synced');
+        }
+      }
+    }
+  } catch (error) {
+    handleSyncError(error);
+  } finally {
+    syncBusy = false;
+    if (shouldPush) syncPushNow();
+    else if (syncQueuePush) {
+      syncQueuePush = false;
+      syncPushNow();
+    } else if (syncQueuePull) {
+      syncQueuePull = false;
+      syncPullNow();
+    }
+  }
+}
+
+function scheduleSyncPush() {
+  if (!appStarted || !sessionPassphrase || !sessionSyncAuth) return;
+  setSyncStatus('syncing');
+  if (syncPushTimer) clearTimeout(syncPushTimer);
+  syncPushTimer = setTimeout(() => {
+    syncPushTimer = 0;
+    syncPushNow();
+  }, 150);
+}
+
+function scheduleSyncCheck(delay = 300) {
+  if (!appStarted || !sessionPassphrase || !sessionSyncAuth || document.hidden) return;
+  if (syncPushTimer) return;
+  if (syncCheckTimer) clearTimeout(syncCheckTimer);
+  syncCheckTimer = setTimeout(() => {
+    syncCheckTimer = 0;
+    if (document.hidden || !appStarted) return;
+    if (els.dialog.open || els.passwordDialog.open || els.resetDialog.open) return;
+    if (readSyncMeta().pendingOldAuth) syncPushNow();
+    else syncPullNow();
+  }, delay);
+}
+
+function setupSync() {
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) scheduleSyncCheck(200);
+  });
+  window.addEventListener('focus', () => scheduleSyncCheck(300));
+  window.addEventListener('online', () => scheduleSyncCheck(100));
+  setInterval(() => {
+    if (!document.hidden && appStarted) scheduleSyncCheck(0);
+  }, 15000);
+}
+
+function syncAfterUnlock() {
+  if (!sessionPassphrase || !sessionSyncAuth) return;
+  if (readSyncMeta().pendingOldAuth) syncPushNow();
+  else syncPullNow();
 }
 
 function clearLockError() {
@@ -667,17 +1085,75 @@ async function handleUnlock(event) {
   els.unlockButton.textContent = 'Membuka...';
 
   try {
+    const syncAuth = await deriveSyncAuth(passphrase);
     const localVault = readLocalVault();
-    const unlockedTransactions = localVault
-      ? await decryptVault(localVault, passphrase)
-      : await decryptSeed(passphrase);
-    const stored = loadTransactions();
-    transactions = stored === null ? unlockedTransactions : stored;
-    if (stored === null) saveTransactions();
+    let unlockedData = null;
+    let remoteInfo = null;
+    let remoteBlocked = false;
+    let localDecryptFailed = false;
+
+    if (localVault) {
+      try {
+        unlockedData = await decryptVaultData(localVault, passphrase);
+      } catch {
+        localDecryptFailed = true;
+      }
+    }
+
+    if (!unlockedData) {
+      try {
+        const remote = await postSyncAction('syncPull', { auth: syncAuth }, 8000);
+        if (remote.exists && remote.vault) {
+          try {
+            unlockedData = await decryptVaultData(remote.vault, passphrase);
+            remoteInfo = remote;
+          } catch {
+            remoteBlocked = true;
+          }
+        }
+      } catch (error) {
+        if (error && (error.code === 'auth' || error.code === 'invalid')) remoteBlocked = true;
+      }
+    }
+
+    if (!unlockedData) {
+      if (localVault || localDecryptFailed || remoteBlocked) {
+        throw new Error('Kata sandi salah.');
+      }
+      unlockedData = { transactions: await decryptSeed(passphrase), deleted: {} };
+    }
+
+    sessionPassphrase = passphrase;
+    sessionSyncAuth = syncAuth;
+
+    if (remoteInfo) {
+      transactions = unlockedData.transactions;
+      persistTransactions();
+      writeLocalVault(remoteInfo.vault);
+      writeSyncMeta({
+        revision: Number(remoteInfo.revision) || 0,
+        updatedAt: Number(remoteInfo.updatedAt) || 0,
+        lastSyncedAt: Date.now(),
+        dirty: false,
+        deleted: unlockedData.deleted,
+        pendingOldAuth: '',
+      });
+    } else {
+      const stored = loadTransactions();
+      transactions = stored === null ? unlockedData.transactions : stored;
+      if (stored === null) persistTransactions();
+      if (Object.keys(unlockedData.deleted).length) {
+        const meta = readSyncMeta();
+        meta.deleted = { ...unlockedData.deleted, ...meta.deleted };
+        writeSyncMeta(meta);
+      }
+    }
 
     els.passphraseInput.value = '';
     setPassphraseVisible(false);
     startApp();
+    if (remoteInfo) setSyncStatus('synced');
+    syncAfterUnlock();
   } catch {
     showLockError('Kata sandi salah. Coba lagi.');
     els.passphraseInput.select();
@@ -845,13 +1321,30 @@ async function handleResetSubmit(event) {
 
   setResetBusy(true, 'Memproses...');
   try {
-    const newVault = await encryptVault([], newPassphrase);
-    await postResetAction('verifyReset', { email, code });
+    const syncAuth = await deriveSyncAuth(newPassphrase);
+    const newVault = await encryptVault({ transactions: [], deleted: {} }, newPassphrase);
+    const resetData = await postResetAction('verifyReset', {
+      email,
+      code,
+      newAuth: syncAuth,
+      vault: newVault,
+    });
     if (!writeLocalVault(newVault)) {
       throw new Error('Penyimpanan perangkat tidak tersedia. Reset tidak disimpan.');
     }
     transactions = [];
-    saveTransactions();
+    persistTransactions();
+    sessionPassphrase = '';
+    sessionSyncAuth = '';
+    const syncRevision = Number(resetData && resetData.syncRevision) || 0;
+    writeSyncMeta({
+      revision: syncRevision,
+      updatedAt: syncRevision ? Date.now() : 0,
+      lastSyncedAt: Date.now(),
+      dirty: false,
+      deleted: {},
+      pendingOldAuth: '',
+    });
     closeResetDialog();
     els.passphraseInput.value = '';
     els.passphraseInput.focus();
@@ -968,15 +1461,75 @@ async function handleChangePassword(event) {
   }
 
   try {
-    const vault = await encryptVault(transactions, newPassphraseValue);
+    const oldAuth = await deriveSyncAuth(currentPassphrase);
+    const newAuth = await deriveSyncAuth(newPassphraseValue);
+    let meta = readSyncMeta();
+    let deleted = { ...meta.deleted };
+    let vault = await encryptVault({ transactions, deleted }, newPassphraseValue);
+    let synced = false;
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const data = await postSyncAction('syncPush', {
+          auth: oldAuth,
+          newAuth,
+          expectedRevision: meta.revision,
+          vault,
+        });
+        meta = {
+          revision: Number(data.revision) || 0,
+          updatedAt: Number(data.updatedAt) || 0,
+          lastSyncedAt: Date.now(),
+          dirty: false,
+          deleted,
+          pendingOldAuth: '',
+        };
+        synced = true;
+        break;
+      } catch (error) {
+        if (error.code === 'conflict' && error.payload && error.payload.vault && attempt === 0) {
+          const remote = await decryptVaultData(error.payload.vault, currentPassphrase);
+          const merged = mergeVaultData(transactions, meta.deleted, remote.transactions, remote.deleted);
+          transactions = merged.transactions;
+          deleted = merged.deleted;
+          persistTransactions();
+          meta = {
+            ...meta,
+            revision: Number(error.payload.revision) || 0,
+            updatedAt: Number(error.payload.updatedAt) || 0,
+            dirty: true,
+            deleted,
+          };
+          vault = await encryptVault({ transactions, deleted }, newPassphraseValue);
+          continue;
+        }
+        if (error.code === 'network' || error.code === 'unsupported') {
+          meta = { ...meta, dirty: true, deleted, pendingOldAuth: oldAuth };
+          break;
+        }
+        throw error;
+      }
+    }
+
     if (!writeLocalVault(vault)) {
       throw new Error('Penyimpanan tidak tersedia.');
     }
-    saveTransactions();
+    writeSyncMeta(meta);
+    sessionPassphrase = newPassphraseValue;
+    sessionSyncAuth = newAuth;
+    localChangeVersion += 1;
+    saveTransactions({ sync: false });
+    refreshAfterSyncChange();
+    setSyncStatus(
+      synced ? 'synced' : 'local',
+      synced ? undefined : 'Kata sandi diubah di perangkat ini, tetapi sinkron belum diperbarui.',
+    );
     els.currentPassphrase.value = '';
     els.newPassphrase.value = '';
     els.confirmPassphrase.value = '';
-    els.passwordSuccess.textContent = 'Kata sandi berhasil diubah di perangkat ini.';
+    els.passwordSuccess.textContent = synced
+      ? 'Kata sandi berhasil diubah dan disinkronkan.'
+      : 'Kata sandi berhasil diubah di perangkat ini, tetapi belum tersinkron.';
     els.passwordSuccess.hidden = false;
   } catch {
     showPasswordError('Kata sandi gagal diubah. Coba lagi.');
@@ -1734,11 +2287,12 @@ els.form.addEventListener('submit', (event) => {
   if (editingId) {
     const index = transactions.findIndex((tx) => tx.id === editingId);
     if (index !== -1) {
-      transactions[index] = { ...transactions[index], type: formType, amount, category, name, date, note, source };
+      transactions[index] = { ...transactions[index], type: formType, amount, category, name, date, note, source, updatedAt: Date.now() };
     }
   } else {
+    const now = Date.now();
     transactions.push({
-      id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      id: crypto.randomUUID ? crypto.randomUUID() : `${now}-${Math.random().toString(16).slice(2)}`,
       type: formType,
       amount,
       category,
@@ -1746,7 +2300,8 @@ els.form.addEventListener('submit', (event) => {
       date,
       note,
       source,
-      createdAt: Date.now(),
+      createdAt: now,
+      updatedAt: now,
     });
   }
 
@@ -1768,7 +2323,11 @@ els.deleteButton.addEventListener('click', () => {
   const confirmed = window.confirm('Hapus transaksi ini? Tindakan ini tidak bisa dibatalkan.');
   if (!confirmed) return;
 
-  transactions = transactions.filter((item) => item.id !== editingId);
+  const deletedId = editingId;
+  transactions = transactions.filter((item) => item.id !== deletedId);
+  const meta = readSyncMeta();
+  meta.deleted[deletedId] = Date.now();
+  writeSyncMeta(meta);
   saveTransactions();
   els.dialog.close();
   refreshSourceOptions();
@@ -1779,3 +2338,4 @@ setupAppearance();
 setupLockScreen();
 setupResetDialog();
 setupPasswordDialog();
+setupSync();
