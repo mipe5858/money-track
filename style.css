@@ -1244,7 +1244,7 @@ h1 {
 
 .filter-dates {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 9px;
 }
 
@@ -1253,6 +1253,21 @@ h1 {
   flex-direction: column;
   gap: 6px;
   min-width: 0;
+}
+
+.date-field input[type='date'] {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  -webkit-appearance: none;
+  appearance: none;
+  text-align: left;
+}
+
+.date-field input[type='date']::-webkit-date-and-time-value {
+  min-width: 0;
+  text-align: left;
 }
 
 .field-label {
@@ -2220,6 +2235,31 @@ input[type='search']::-webkit-search-cancel-button {
 
   .panel-head h2 {
     font-size: 1.05rem;
+  }
+}
+
+@media (max-width: 480px) {
+  .filter-dates {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .date-field input[type='date'] {
+    min-height: 46px;
+  }
+
+  .filter-dropdowns {
+    flex-direction: column;
+  }
+
+  .filter-dropdowns .multi {
+    flex: 1 1 auto;
+    width: 100%;
+  }
+
+  .filter-dropdowns .multi-menu {
+    width: 100%;
+    min-width: 0;
   }
 }
 
